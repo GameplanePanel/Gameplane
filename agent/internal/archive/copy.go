@@ -24,6 +24,17 @@ const (
 type copyResult struct {
 	CopiedVolumes []string `json:"copiedVolumes"`
 	Error         string   `json:"error,omitempty"`
+	// SafetyCopy says what became of the old data (spec 048): one of the
+	// safetyCopy* values. A run without ARCHIVE_COPY_SAFETY reports
+	// safetyNotTaken; an older worker leaves it out, which reads the same.
+	SafetyCopy string `json:"safetyCopy,omitempty"`
+	// RestoredVolumes are the volumes put back from the safety copy.
+	RestoredVolumes []string `json:"restoredVolumes,omitempty"`
+	// RollbackError is why putting the old data back failed.
+	RollbackError string `json:"rollbackError,omitempty"`
+	// TouchedVolumes, with rollback-failed, are the volumes that may be
+	// partly replaced.
+	TouchedVolumes []string `json:"touchedVolumes,omitempty"`
 }
 
 // copyConfig is the input of one copy run.
@@ -36,11 +47,14 @@ type copyConfig struct {
 	// AbsoluteLinks copies symlinks with an absolute target as they are. The
 	// operator sets it for an archive with a Gameplane manifest only.
 	AbsoluteLinks bool
+	// Safety takes a safety copy of every target on the staging volume before
+	// any target changes, and puts it back when the copy fails (spec 048).
+	Safety bool
 }
 
 // copyConfigFromEnv reads ARCHIVE_COPY_VOLUMES, ARCHIVE_STAGING_DIR,
-// ARCHIVE_COPY_DROP_TOP_FOLDER and ARCHIVE_COPY_ABSOLUTE_LINKS through getenv
-// and validates them.
+// ARCHIVE_COPY_DROP_TOP_FOLDER, ARCHIVE_COPY_ABSOLUTE_LINKS and
+// ARCHIVE_COPY_SAFETY through getenv and validates them.
 func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 	raw := getenv("ARCHIVE_COPY_VOLUMES")
 	if raw == "" {
@@ -71,6 +85,7 @@ func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 	return copyConfig{
 		StagingDir: staging, Volumes: vols, DropTopFolder: drop,
 		AbsoluteLinks: getenv("ARCHIVE_COPY_ABSOLUTE_LINKS") == "true",
+		Safety:        getenv("ARCHIVE_COPY_SAFETY") == "true",
 	}, nil
 }
 
@@ -79,15 +94,25 @@ func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 // written to the termination log either way.
 func runCopy(opts Options, getenv func(string) string, stderr io.Writer, targets string) int {
 	cfg, err := copyConfigFromEnv(getenv)
-	if err != nil {
-		return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error()}, stderr)
+	untouched := ""
+	if getenv("ARCHIVE_COPY_SAFETY") == "true" {
+		// Nothing has changed yet, so no old data needs keeping.
+		untouched = safetyRemoved
 	}
-	if expected := getenv("ARCHIVE_SOURCE_GAME_BUILD"); expected != "" {
-		if err := checkCopyBuild(targets, expected); err != nil {
-			return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error()}, stderr)
-		}
+	if err != nil {
+		return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error(), SafetyCopy: untouched}, stderr)
 	}
 	unpacked := filepath.Join(cfg.StagingDir, "unpacked")
+	expected := getenv("ARCHIVE_SOURCE_GAME_BUILD")
+	if cfg.Safety {
+		// The journal of an earlier run is read before the build check.
+		return reportCopy(opts, safeCopy(cfg, unpacked, targets, expected), stderr)
+	}
+	if expected != "" {
+		if err := checkCopyBuild(targets, expected); err != nil {
+			return reportCopy(opts, copyResult{CopiedVolumes: []string{}, Error: err.Error(), SafetyCopy: untouched}, stderr)
+		}
+	}
 	var copied []string
 	if cfg.DropTopFolder != "" {
 		copied, err = copyTopFolderContents(unpacked, targets, cfg.Volumes[0], cfg.DropTopFolder)
@@ -145,23 +170,15 @@ func withAbsoluteLinks(allow bool) copyOption {
 // was. It returns the names copied before any failure.
 func copyVolumes(stagingUnpacked, targets string, names []string, opts ...copyOption) ([]string, error) {
 	copied := []string{}
-	vols := make([]*preparedVolume, 0, len(names))
-	defer func() {
-		for _, v := range vols {
-			v.close()
-		}
-	}()
+	srcs := make([]volumeSource, 0, len(names))
 	for _, name := range names {
-		v, err := openVolume(filepath.Join(stagingUnpacked, "volumes", name), filepath.Join(targets, name))
-		if err != nil {
-			return copied, fmt.Errorf("volume %q: %w", name, err)
-		}
-		v.name = name
-		for _, opt := range opts {
-			opt(v)
-		}
-		vols = append(vols, v)
+		srcs = append(srcs, volumeSource{name: name, src: filepath.Join(stagingUnpacked, "volumes", name)})
 	}
+	vols, err := openVolumes(srcs, targets, opts...)
+	if err != nil {
+		return copied, err
+	}
+	defer closeVolumes(vols)
 	if err := preflightVolumes(vols); err != nil {
 		return copied, err
 	}
@@ -172,6 +189,36 @@ func copyVolumes(stagingUnpacked, targets string, names []string, opts ...copyOp
 		copied = append(copied, v.name)
 	}
 	return copied, nil
+}
+
+// volumeSource is the staged tree src that fills the target volume name.
+type volumeSource struct {
+	name, src string
+}
+
+// openVolumes opens each staged tree and its target <targets>/<name>. It
+// changes nothing; on an error every volume opened so far is closed.
+func openVolumes(srcs []volumeSource, targets string, opts ...copyOption) ([]*preparedVolume, error) {
+	vols := make([]*preparedVolume, 0, len(srcs))
+	for _, s := range srcs {
+		v, err := openVolume(s.src, filepath.Join(targets, s.name))
+		if err != nil {
+			closeVolumes(vols)
+			return nil, fmt.Errorf("volume %q: %w", s.name, err)
+		}
+		v.name = s.name
+		for _, opt := range opts {
+			opt(v)
+		}
+		vols = append(vols, v)
+	}
+	return vols, nil
+}
+
+func closeVolumes(vols []*preparedVolume) {
+	for _, v := range vols {
+		v.close()
+	}
 }
 
 // dirTime is a directory whose mode and times are set after its contents. path
@@ -236,11 +283,31 @@ func openVolume(src, dst string) (*preparedVolume, error) {
 
 // replace empties the target mount and copies the staged tree into it.
 func (v *preparedVolume) replace() error {
-	srcRoot, dstRoot := v.srcRoot, v.dstRoot
-	if err := clearDir(dstRoot); err != nil {
+	if err := clearDir(v.dstRoot); err != nil {
 		return err
 	}
+	return copyTree(v.srcRoot, v.dstRoot, v.absLinks)
+}
 
+// copyTree copies the tree under srcRoot into dstRoot, which holds nothing
+// but, at most, its own lost+found. Modes, symlinks and modification times are
+// kept; a symlink with an absolute target is copied only when absLinks is set.
+// The walk never follows symlinks, and a lost+found at the root of srcRoot is
+// skipped. replace uses it to fill a target from the staged tree, and the
+// safety copy (spec 048) to save a target and to put it back.
+func copyTree(srcRoot, dstRoot *os.Root, absLinks bool) error {
+	return copyTreeOf(srcRoot, dstRoot, absLinks, false)
+}
+
+// copyServerTree copies a server's own tree to or from its safety copy (spec
+// 048). Unlike an uploaded tree it may hold named pipes, which are recreated,
+// and Unix sockets, which are left out: they mean nothing without the process
+// that listened on them.
+func copyServerTree(srcRoot, dstRoot *os.Root) error {
+	return copyTreeOf(srcRoot, dstRoot, true, true)
+}
+
+func copyTreeOf(srcRoot, dstRoot *os.Root, absLinks, serverTree bool) error {
 	var dirs []dirTime
 	err := fs.WalkDir(srcRoot.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -271,13 +338,17 @@ func (v *preparedVolume) replace() error {
 			if err != nil {
 				return fmt.Errorf("read symlink %q: %w", rel, err)
 			}
-			if filepath.IsAbs(target) && !v.absLinks {
+			if filepath.IsAbs(target) && !absLinks {
 				return fmt.Errorf("symlink %q has an absolute target", rel)
 			}
 			if err := dstRoot.Symlink(target, rel); err != nil {
 				return fmt.Errorf("create symlink %q: %w", rel, err)
 			}
 			return nil
+		case serverTree && info.Mode()&fs.ModeSocket != 0:
+			return nil
+		case serverTree && info.Mode()&fs.ModeNamedPipe != 0:
+			return makeFifo(dstRoot, rel, info)
 		}
 		return fmt.Errorf("entry %q: unsupported file type", rel)
 	})
@@ -295,6 +366,23 @@ func (v *preparedVolume) replace() error {
 		if err := dstRoot.Chtimes(dt.path, dt.info.ModTime(), dt.info.ModTime()); err != nil && !mountPointRefused(dt.path, err) {
 			return fmt.Errorf("set directory times: %w", err)
 		}
+	}
+	return nil
+}
+
+// makeFifo recreates named pipe rel of a server tree under dst with its mode
+// and times. Its parent is a directory this run created, so the path cannot
+// leave dst.
+func makeFifo(dst *os.Root, rel string, info fs.FileInfo) error {
+	name := filepath.Join(dst.Name(), rel)
+	if err := unix.Mkfifo(name, uint32(info.Mode().Perm())); err != nil {
+		return fmt.Errorf("create named pipe %q: %w", rel, err)
+	}
+	if err := dst.Chmod(rel, info.Mode().Perm()); err != nil {
+		return fmt.Errorf("set named pipe mode %q: %w", rel, err)
+	}
+	if err := dst.Chtimes(rel, info.ModTime(), info.ModTime()); err != nil {
+		return fmt.Errorf("set named pipe times %q: %w", rel, err)
 	}
 	return nil
 }

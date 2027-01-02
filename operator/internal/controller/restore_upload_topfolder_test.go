@@ -109,7 +109,7 @@ func TestUploadCopyPodPassesTopFolderChoice(t *testing.T) {
 	}
 	r := RestoreReconciler{AgentImage: "agent:test"}
 
-	pod := r.buildUploadCopyPod(topFolderRestore("plain", "world", &yes), "copy", target, "plain", nil, nil)
+	pod := r.buildUploadCopyPod(topFolderRestore("plain", "world", &yes), target, "plain", nil, nil)
 	if got, ok := copyPodEnv(pod, "ARCHIVE_COPY_DROP_TOP_FOLDER"); !ok || got != "world" {
 		t.Errorf("ARCHIVE_COPY_DROP_TOP_FOLDER = %q (set %v), want world", got, ok)
 	}
@@ -121,7 +121,7 @@ func TestUploadCopyPodPassesTopFolderChoice(t *testing.T) {
 		"keep":      topFolderRestore("plain", "world", &no),
 		"no choice": topFolderRestore("plain", "world", nil),
 	} {
-		pod := r.buildUploadCopyPod(rs, "copy", target, "plain", nil, nil)
+		pod := r.buildUploadCopyPod(rs, target, "plain", nil, nil)
 		if got, ok := copyPodEnv(pod, "ARCHIVE_COPY_DROP_TOP_FOLDER"); ok {
 			t.Errorf("%s: ARCHIVE_COPY_DROP_TOP_FOLDER = %q, want it unset", name, got)
 		}

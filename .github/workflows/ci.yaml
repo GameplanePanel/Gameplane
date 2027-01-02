@@ -1058,7 +1058,7 @@ jobs:
           done
           export KUBEBUILDER_ASSETS
           read -r -a packages <<<"$GO_PACKAGES"
-          go test -tags=envtest -timeout 10m \
+          go test -tags=envtest -timeout 15m \
             -covermode=atomic -coverpkg=./... \
             -coverprofile=coverage/envtest.out "${packages[@]}"
       - name: warm coverage tool cache

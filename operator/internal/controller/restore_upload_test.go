@@ -53,7 +53,7 @@ func TestUploadStagingSize(t *testing.T) {
 		{"tiny archive floors at 1Gi", 1, 0, gi},
 		{"exact GiB stays", gi/2 + gi/2, 0, gi},
 		{"one byte over rounds up", gi, 1, 2 * gi},
-		{"archive plus target", 3 * gi, 2 * gi, 5 * gi},
+		{"archive plus twice the target (unpacked content and safety copy)", 3 * gi, 2 * gi, 7 * gi},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -282,7 +282,7 @@ func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
 			if state == "bound" {
 				want = policy.boundRecoveryTolerations()
 			}
-			for _, pod := range []*corev1.Pod{r.buildUploadReceiverPod(rs, "receive", "staging", target, sel), r.buildUploadCopyPod(rs, "copy", target, "gameplane", sel, nil)} {
+			for _, pod := range []*corev1.Pod{r.buildUploadReceiverPod(rs, "receive", "staging", target, sel), r.buildUploadCopyPod(rs, target, "gameplane", sel, nil)} {
 				if !slices.Equal(pod.Spec.Tolerations, want) || !reflect.DeepEqual(pod.Spec.Affinity, nodeAffinityFor(sel)) || len(pod.Spec.NodeSelector) != 0 {
 					t.Errorf("%s placement = %v, %v, %v", pod.Name, pod.Spec.Tolerations, pod.Spec.Affinity, pod.Spec.NodeSelector)
 				}

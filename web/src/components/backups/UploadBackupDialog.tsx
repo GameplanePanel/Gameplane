@@ -267,6 +267,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
       });
     } else if (phase === "Failed") {
       const message = restore?.status?.message ?? "";
+      const safetyCopy = uploadStatus?.safetyCopy;
       if (message === CONFIRMATION_TIMEOUT_MESSAGE) {
         outcome({
           title: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.not_restored", defaultMessage: "Restore not started", description: "Upload dialog: title of the screen shown when the restore never started" }),
@@ -274,6 +275,62 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
           heading: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out", defaultMessage: "Confirmation timed out", description: "Upload dialog: subtitle when the user did not confirm in time" }),
           text: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.timed_out_hint", defaultMessage: "Nothing was restored. The partial upload was deleted and the server is running as before.", description: "Upload dialog: text under the timed-out heading" }),
         });
+      } else if (restore?.spec?.upload?.confirmed && safetyCopy?.phase === "Kept") {
+        // Spec 048: putting the old data back failed; it is kept on the staging claim.
+        title = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_heading", defaultMessage: "The restore failed", description: "Upload dialog: fallback heading when a restore failed without a reason" });
+        subtitle = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_subtitle", defaultMessage: "Data may be partly replaced", description: "Upload dialog: subtitle saying the server's data may have been partly overwritten" });
+        const keptRows: Array<[string, string]> = [
+          [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.kept_on", defaultMessage: "Kept on", description: "Upload dialog: row label for the temporary volume that holds the server's old data" }), safetyCopy.keptClaimName ?? ""],
+          [intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.kept_until", defaultMessage: "Kept until", description: "Upload dialog: row label for when the kept old data is deleted" }), safetyCopy.keepUntil
+            ? intl.formatDate(safetyCopy.keepUntil, { dateStyle: "medium", timeStyle: "short" })
+            : intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.kept_for_good", defaultMessage: "Until an administrator deletes it", description: "Upload dialog: value of the kept-until row when the old data is never deleted automatically" })],
+        ];
+        body = (
+          <div role="alert" className="flex flex-col gap-3">
+            <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.kept_hint", defaultMessage: "Putting the old data back failed. The old data is kept on the volume below until the date shown, so an administrator can recover it. The server stays stopped.", description: "Upload dialog: text when the copy failed and the server's old data could not be put back but is kept" })}</p>
+            <dl className="grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
+              {keptRows.map(([label, value]) => (
+                <div key={label} className="contents">
+                  <dt className="text-muted">{label}</dt>
+                  <dd className="font-mono">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        );
+        footer = <Button variant="secondary" onPress={close}>{closeLabel}</Button>;
+      } else if (restore?.spec?.upload?.confirmed && safetyCopy?.phase === "Lost") {
+        // Spec 048: putting the old data back failed and its staging claim is gone.
+        title = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_heading", defaultMessage: "The restore failed", description: "Upload dialog: fallback heading when a restore failed without a reason" });
+        subtitle = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_subtitle", defaultMessage: "Data may be partly replaced", description: "Upload dialog: subtitle saying the server's data may have been partly overwritten" });
+        body = (
+          <div role="alert" className="flex flex-col gap-3">
+            <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.lost_hint", defaultMessage: "Putting the old data back failed, and the volume that held it is gone. The server's data may be partly replaced. The server stays stopped.", description: "Upload dialog: text when the copy failed, the old data could not be put back and the volume holding it is gone" })}</p>
+          </div>
+        );
+        footer = <Button variant="secondary" onPress={close}>{closeLabel}</Button>;
+      } else if (restore?.spec?.upload?.confirmed && safetyCopy?.phase === "Removed") {
+        // Spec 048 FR-002: the copy failed before any volume changed; the server starts again.
+        title = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_heading", defaultMessage: "The restore failed", description: "Upload dialog: fallback heading when a restore failed without a reason" });
+        subtitle = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.unchanged", defaultMessage: "Nothing changed", description: "Upload dialog: subtitle when the copy failed before any of the server's data changed" });
+        body = (
+          <div role="alert" className="flex flex-col gap-3">
+            <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.unchanged_hint", defaultMessage: "The copy failed before any of the server's data changed. The server was started again.", description: "Upload dialog: text when the copy failed before any data changed and the server was started again" })}</p>
+            {message && <Note tone="danger" heading={message}>{null}</Note>}
+          </div>
+        );
+        footer = <Button variant="secondary" onPress={close}>{closeLabel}</Button>;
+      } else if (restore?.spec?.upload?.confirmed && safetyCopy?.phase === "RolledBack") {
+        // Spec 048: the copy failed and every touched volume was put back.
+        title = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed_heading", defaultMessage: "The restore failed", description: "Upload dialog: fallback heading when a restore failed without a reason" });
+        subtitle = intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.put_back", defaultMessage: "Old data put back", description: "Upload dialog: subtitle when the copy failed and the server's old data was put back" });
+        body = (
+          <div role="alert" className="flex flex-col gap-3">
+            <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.put_back_hint", defaultMessage: "The copy failed, so the server's old data was put back as it was. The server stays stopped.", description: "Upload dialog: text when the copy failed and the server's old data was put back" })}</p>
+            {message && <Note tone="danger" heading={message}>{null}</Note>}
+          </div>
+        );
+        footer = <Button variant="secondary" onPress={close}>{closeLabel}</Button>;
       } else if (restore?.spec?.upload?.confirmed) {
         outcome({
           title: intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.failed", defaultMessage: "Restore failed", description: "Upload dialog: title of the screen shown when the restore failed after it started" }),
@@ -357,7 +414,7 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
           ))}
           <Note tone="danger" heading={intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.replaces", defaultMessage: "This replaces all data on {server}", description: "Upload dialog: danger heading before confirming; {server} is the server name" }, { server: serverLabel })}>
             <span className="block">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.replaces_stop", defaultMessage: "The server stops during the restore.", description: "Upload dialog: first line of the danger note" })}</span>
-            <span className="block">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.replaces_partial", defaultMessage: "If the copy fails partway, data may be partly replaced and the server stays stopped.", description: "Upload dialog: second line of the danger note; the risk of a failed copy" })}</span>
+            <span className="block">{intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.replaces_rollback", defaultMessage: "If the copy fails, Gameplane tries to put the old data back and keeps it for an administrator if that fails.", description: "Upload dialog: second line of the danger note; what happens when the copy fails" })}</span>
           </Note>
           {confirm.isError && (
             <p role="alert" className="text-sm text-danger">{errorTextIntl(intl, confirm.error, intl.formatMessage({ id: "web.components.backups.upload_backup_dialog.confirm_failed", defaultMessage: "The restore could not be confirmed.", description: "Upload dialog: fallback error when confirming fails" }))}</p>

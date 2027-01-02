@@ -58,3 +58,12 @@ func deleteArchiveChild(ctx context.Context, c client.Client, reader client.Read
 	}
 	return client.IgnoreNotFound(c.Delete(ctx, obj, client.Preconditions{UID: &uid, ResourceVersion: &rv}))
 }
+
+// archiveChildNotReadyReason is archiveChildReady as a failure reason: empty
+// when obj is ready for use by parent.
+func archiveChildNotReadyReason(obj, parent client.Object, kind string) string {
+	if err := archiveChildReady(obj, parent, kind); err != nil {
+		return err.Error()
+	}
+	return ""
+}

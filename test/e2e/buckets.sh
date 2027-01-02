@@ -553,11 +553,12 @@ EOF
 
 # backup-archives (spec 041) gets its own job so its restic backups, staging
 # claims and upload restores cannot disturb the operator bucket's parallel
-# servers. Admin logins: two (one per test), plus one viewer-role login in
+# servers. Admin logins: three (one per test), plus one viewer-role login in
 # TestBackupArchives_Download. amd64 only, like sftp.
 bucket_backup_archives() { cat <<'EOF'
 TestBackupArchives_Download
 TestBackupArchives_UploadRestore
+TestBackupArchives_UploadRestoreRollsBack
 EOF
 }
 

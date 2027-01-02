@@ -761,6 +761,8 @@ func main() {
 		AgentCASecretName:         agentCASecretName,
 		AgentCASecretNamespace:    agentCASecretNamespace,
 		InstallCertificates:       installCertificates,
+		EventRecorder:             mgr.GetEventRecorder("restore-controller"),
+		SafetyCopyKeepDays:        preRestoreRecoveryPointKeepDays,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "Restore")
 		os.Exit(1)
@@ -773,6 +775,14 @@ func main() {
 		EventRecorder: mgr.GetEventRecorder("recovery-point-cleanup"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to set up controller", "controller", "RecoveryPointCleanup")
+		os.Exit(1)
+	}
+	// Kept staging claims (spec 048) are removed after the same keep window.
+	if err := (&controller.SafetyCopyCleanupReconciler{
+		Client:        mgr.GetClient(),
+		EventRecorder: mgr.GetEventRecorder("safety-copy-cleanup"),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to set up controller", "controller", "SafetyCopyCleanup")
 		os.Exit(1)
 	}
 	if err := (&controller.BackupExportReconciler{

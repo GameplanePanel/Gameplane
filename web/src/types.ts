@@ -1019,6 +1019,18 @@ export interface RestoreUploadStatus {
   // The one folder that holds every file of a plain archive, when there is one.
   topFolder?: string;
   warnings?: string[];
+  // The copy of the server's old data taken before the copy (spec 048).
+  safetyCopy?: RestoreSafetyCopyStatus;
+}
+
+// Mirrors operator RestoreSafetyCopyStatus (spec 048).
+export interface RestoreSafetyCopyStatus {
+  phase?: "Taking" | "Copying" | "RollingBack" | "RolledBack" | "Kept" | "Lost" | "Removed";
+  volumes?: Array<{ name: string; state: "Saving" | "Saved" | "Replacing" | "Replaced" | "Restoring" | "Restored" }>;
+  rollbackAttempts?: number;
+  lastRollbackError?: string;
+  keptClaimName?: string;
+  keepUntil?: string;
 }
 
 export interface Restore {

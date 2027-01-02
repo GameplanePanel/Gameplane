@@ -4019,10 +4019,6 @@
     "defaultMessage": "Toutes les données de {server} seront remplacées",
     "description": "Upload dialog: danger heading before confirming; {server} is the server name"
   },
-  "web.components.backups.upload_backup_dialog.replaces_partial": {
-    "defaultMessage": "Si la copie échoue en cours de route, les données peuvent être remplacées en partie et le serveur reste à l’arrêt.",
-    "description": "Upload dialog: second line of the danger note; the risk of a failed copy"
-  },
   "web.components.backups.upload_backup_dialog.replaces_stop": {
     "defaultMessage": "Le serveur s’arrête pendant la restauration.",
     "description": "Upload dialog: first line of the danger note"

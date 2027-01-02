@@ -300,6 +300,7 @@ This section covers the Mods, Modpacks, Backups and Settings tabs. Spec 039 adds
    - Eligible users can edit independent schedules here. **Managed by server settings** opens Scheduled backups when the viewer is authorized. Otherwise a server-generated schedule is read-only.
    - Table columns: backup name, phase (Pending/Succeeded/Failed), size, completion time, actions
    - A successful Restic backup without a snapshot ID shows **Awaiting snapshot ID**. Restore requires a complete, currently eligible recovery point. Deletion, download and restore have separate previews and identity checks.
+   - Restore from an uploaded archive (`components/backups/UploadBackupDialog.tsx`, spec 048): the review step warns that the server's volumes are replaced and what happens if the copy fails. A failed restore shows its outcome from `status.upload.safetyCopy`: `RolledBack` shows "Old data put back" with the reason; `Kept` shows "Data may be partly replaced" with the kept claim name and, when set, the date it is deleted (`keepUntil`); without a date the claim stays until an administrator deletes it. `Removed` shows "Nothing changed": the copy failed before any data changed and the server was started again; `Lost` shows "Data may be partly replaced" without claim rows, because the volume that held the old data is gone.
    - Uses HeroUI Table, Button, Modal (restore trigger), ui/ PhaseChip
 
 4. **Settings** (`web/src/routes/tabs/Settings.tsx`)

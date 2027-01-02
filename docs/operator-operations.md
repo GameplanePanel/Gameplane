@@ -428,7 +428,8 @@ and `restores.applyExisting` confirms the reviewed Restore UID and generation.
 A different operator can perform this step. Confirmation must
 come within 30 minutes of the upload, or the restore fails. Only then is the
 server stopped and its data replaced from the staging volume. The staging volume
-is deleted when the restore ends, on success or failure.
+is deleted when the restore ends, on success or failure, unless it holds the
+only copy of the server's old data (see below).
 
 Operator notes:
 
@@ -446,10 +447,38 @@ Operator notes:
 - The upload workers run as the server's user, so that the copy also works on
   storage that ignores `fsGroup`. If that user changes between the upload and
   the copy, the restore fails without changing data; upload the archive again.
-- A failure during the final copy can leave the server's data partly replaced.
-  The restore then ends Failed, the server stays stopped, and the message says
-  so and names the recovery point, if one was taken. Check the data before
-  starting the server again.
+- Before the final copy changes any server volume, the copy worker copies every
+  volume's current files onto the staging volume (`/safety/volumes/<name>`,
+  with a journal in `/safety/journal.json`). If the copy then fails, it puts
+  the old files back on every volume it touched; the restore ends Failed with
+  "the server's data was put back as it was" and the server stays stopped. If
+  the copy Pod itself dies, the operator starts `<restore>-rollback-<n>` Pods,
+  up to 3, 2 minutes apart, that do the same from the journal.
+- The staging volume is therefore sized for the archive plus twice the server
+  volumes' capacity (the unpacked archive and the safety copy), and a restore
+  takes about twice as long as a plain copy. A storage quota that refuses that
+  claim refuses the upload before the server stops.
+- A server whose volumes hold a file or folder the server's own user cannot
+  read cannot be restored from an upload: the safety copy would be incomplete,
+  so the restore fails before any change and names the entry. Fix its
+  permissions and upload again. Named pipes on a volume are kept; Unix sockets
+  are not copied, since they mean nothing without the process that opened them.
+- If putting the old data back fails 3 times, the restore ends Failed, the
+  server stays stopped, the message says its volumes may be partly replaced,
+  and the staging claim is kept with the old data: it loses its owner, gets the
+  label `restore.gameplane.local/safety-copy-kept=true`, and is deleted after
+  `backups.preRestoreRecoveryPoint.keepDays` (annotation
+  `restore.gameplane.local/safety-copy-keep-until`; `0` keeps it until you
+  delete it). To recover by hand, keep the server stopped and mount the claim
+  in a Pod with the server's volumes. In `/safety/journal.json`, the volumes
+  marked `Replacing`, `Replaced` or `Restoring` may be changed; check that each
+  has its folder `/safety/volumes/<name>`, empty the volume (keep
+  `lost+found`), then copy the folder back with modes and times kept (for
+  example `cp -a /safety/volumes/<name>/. /volume/`). Volumes marked `Saved`
+  were not changed and need no copy. Deleting the Restore while
+  its copy is running waits until the copy, or putting the old data back,
+  ends; the Restore goes after that. The message names the recovery point
+  too, if one was taken.
 - Unsafe archives are rejected with a plain reason, and nothing is written to a
   server. The checks refuse absolute paths, `..` names, links that point outside
   the data folder, device files, truncated or oversized content, and archives

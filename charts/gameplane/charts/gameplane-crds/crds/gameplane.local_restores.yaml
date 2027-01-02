@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: 2008c0a1b71755b6193086365cf56fcc22270bf104d5e98c593366e4b5c22718
+    gameplane.local/crd-bundle-sha256: dbb925e3d10e2ca399d9205fe39b67d71fceadea8e6e5855ad9147c416457707
     controller-gen.kubebuilder.io/version: v0.23.0
   name: restores.gameplane.local
 spec:
@@ -588,9 +588,84 @@ spec:
                     description: ReceiverService is the ClusterIP Service the API
                       or gateway streams the upload to.
                     type: string
+                  safetyCopy:
+                    description: |-
+                      SafetyCopy is the copy of the server's old data taken on the staging
+                      claim before any volume is replaced (spec 048). Absent until the copy
+                      starts.
+                    properties:
+                      keepUntil:
+                        description: |-
+                          KeepUntil is when the kept claim is deleted. Absent while kept until an
+                          admin deletes it.
+                        format: date-time
+                        type: string
+                      keptClaimName:
+                        description: |-
+                          KeptClaimName is the staging claim kept with the old data, set only in
+                          phase Kept.
+                        maxLength: 253
+                        type: string
+                      lastRollbackError:
+                        description: LastRollbackError is the last roll-back failure.
+                        maxLength: 1024
+                        type: string
+                      phase:
+                        description: Phase is where the safety copy is.
+                        enum:
+                        - Taking
+                        - Copying
+                        - RollingBack
+                        - RolledBack
+                        - Kept
+                        - Lost
+                        - Removed
+                        type: string
+                      rollbackAttempts:
+                        description: |-
+                          RollbackAttempts counts the roll-back Pods the operator started. The
+                          copy Pod's own roll-back is not counted.
+                        format: int32
+                        maximum: 3
+                        minimum: 0
+                        type: integer
+                      volumes:
+                        description: Volumes holds one entry per target volume the
+                          worker reported.
+                        items:
+                          description: SafetyCopyVolume is the safety copy state of
+                            one target volume.
+                          properties:
+                            name:
+                              description: Name is the logical volume name ("primary"
+                                or an extra volume).
+                              maxLength: 63
+                              type: string
+                            state:
+                              description: State is the volume's last known journal
+                                state.
+                              enum:
+                              - Saving
+                              - Saved
+                              - Replacing
+                              - Replaced
+                              - Restoring
+                              - Restored
+                              type: string
+                          required:
+                          - name
+                          - state
+                          type: object
+                        maxItems: 6
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                    type: object
                   stagingClaimName:
-                    description: StagingClaimName is the temporary PVC (OD-7); deleted
-                      when the restore ends.
+                    description: |-
+                      StagingClaimName is the temporary PVC (OD-7); deleted when the restore
+                      ends, unless the safety copy on it is kept (spec 048).
                     type: string
                   topFolder:
                     description: |-

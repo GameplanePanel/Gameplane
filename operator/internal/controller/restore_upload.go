@@ -291,11 +291,13 @@ func chooseStagingStorageClass(configured string, classes []storagev1.StorageCla
 	return defaults[0], nil
 }
 
-// uploadStagingSize sizes the staging claim for the archive plus the unpacked
-// content, rounded up to whole Gi with a 1 Gi floor.
+// uploadStagingSize sizes the staging claim for the archive, the unpacked
+// content and the safety copy of the target volumes (spec 048), rounded up to
+// whole Gi with a 1 Gi floor. The target capacity bounds both the unpacked
+// content and the safety copy.
 func uploadStagingSize(declaredBytes, targetBytes int64) resource.Quantity {
 	const gi = int64(1) << 30
-	total := declaredBytes + targetBytes
+	total := declaredBytes + 2*targetBytes
 	gib := (total + gi - 1) / gi
 	if gib < 1 {
 		gib = 1
@@ -684,9 +686,13 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return r.failUpload(ctx, rs, reason)
 	}
 	gs := target.gs
-	res, proceed, err := r.bindAndClaimUpload(ctx, rs, gs)
-	if err != nil || !proceed {
-		return res, err
+	// A deleted Restore that finishes its copy (spec 048) already holds the
+	// target. Deletion bumps its generation, so the claim is not checked again.
+	if rs.DeletionTimestamp.IsZero() {
+		res, proceed, err := r.bindAndClaimUpload(ctx, rs, gs)
+		if err != nil || !proceed {
+			return res, err
+		}
 	}
 
 	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {
@@ -728,9 +734,22 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
 	}
 
+	if safetyCopyPhase(rs) == gameplanev1alpha1.SafetyCopyRollingBack {
+		return r.uploadRollback(ctx, rs, target, "")
+	}
 	name := uploadObjectName(rs, uploadCopySuffix)
 	var pod corev1.Pod
 	err = r.apiReader().Get(ctx, types.NamespacedName{Namespace: rs.Namespace, Name: name}, &pod)
+	if apierrors.IsNotFound(err) && copyWithoutSafety(rs) {
+		// A copy Pod of an older operator took no safety copy: as before 048,
+		// the data may be partly replaced.
+		return r.failUpload(ctx, rs, fmt.Sprintf("the copy of %s was cut off: its data may be partly replaced; the server stays stopped", gs.Name))
+	}
+	if apierrors.IsNotFound(err) && safetyCopyPhase(rs) == gameplanev1alpha1.SafetyCopyTaking {
+		// The copy Pod ran and is gone (deleted, or its node removed): what it
+		// changed is put back from the journal on the staging claim.
+		return r.uploadRollback(ctx, rs, target, "")
+	}
 	if apierrors.IsNotFound(err) {
 		// The copy Pod mounts the data claim, so the fence is checked only
 		// before it exists. Afterwards the Pod itself is the workload.
@@ -751,43 +770,20 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 				return r.failUpload(ctx, rs, reason)
 			}
 		}
-		fsGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), gs, target.tmpl)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		sel, err := r.targetNodeSelector(ctx, target.volumes)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		kind := ""
-		if up := rs.Status.Upload; up != nil {
-			kind = up.Kind
-			// A capture format 1 archive is copied like a plain one: its single
-			// data folder fills the game's data claim.
-			if up.Manifest != nil && legacyArchiveLayout(kind, up.Manifest.Volumes, target.archiveTarget().VolumeNames) {
-				kind = "plain"
-			}
-		}
-		var staging corev1.PersistentVolumeClaim
-		if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: uploadObjectName(rs, uploadStagingSuffix)}, &staging); err != nil {
-			if apierrors.IsNotFound(err) {
-				return r.failUpload(ctx, rs, "archive staging claim is missing")
-			}
-			return ctrl.Result{}, err
-		}
-		if err := archiveChildReady(&staging, rs, "Restore"); err != nil {
-			return r.failUpload(ctx, rs, err.Error())
-		}
-		runAs, reason, err := r.uploadCopyRunAs(ctx, rs, target)
+		copyPod, reason, err := r.uploadWorkerPod(ctx, rs, target, name, uploadCopyMode)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		if reason != "" {
 			return r.failUpload(ctx, rs, reason)
 		}
-		copyPod := r.buildUploadCopyPod(rs, name, target, kind, sel, fsGroup)
-		runAs.apply(&copyPod.Spec)
 		if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
+			return ctrl.Result{}, err
+		}
+		// Taking is recorded before the Pod exists: an operator that stops in
+		// between finds no Pod and runs a rollback worker, which reports that
+		// nothing changed, instead of losing track of a running copy.
+		if err := r.recordSafetyCopyTaking(ctx, rs); err != nil {
 			return ctrl.Result{}, err
 		}
 		if err := r.ensureUploadObject(ctx, rs, copyPod); err != nil {
@@ -799,6 +795,10 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return ctrl.Result{}, err
 	}
 
+	if pod.DeletionTimestamp != nil && hasSoleController(&pod, rs, "Restore") && safetyCopyPhase(rs) == gameplanev1alpha1.SafetyCopyTaking {
+		// Evicted or deleted mid-copy: once it is gone, the journal is rolled back.
+		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+	}
 	if err := archiveChildReady(&pod, rs, "Restore"); err != nil {
 		return r.failUpload(ctx, rs, err.Error())
 	}
@@ -811,6 +811,7 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if busy {
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
+		r.safetyCopySucceeded(rs, workerTerminationMessage(&pod))
 		now := metav1.Now()
 		rs.Status.Phase = gameplanev1alpha1.RestorePhaseSucceeded
 		if rs.Status.StartTime == nil {
@@ -834,12 +835,17 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		return r.cleanupRestore(ctx, rs)
 	case corev1.PodFailed:
 		// The server stays suspended: cleanup never resumes a failed restore.
-		msg := fmt.Sprintf("copy failed partway: data on %s may be partly replaced; the server stays stopped", gs.Name)
-		if detail := parseCopyFailure(workerTerminationMessage(&pod)); detail != "" {
-			msg += ": " + detail
-		}
-		return r.failUpload(ctx, rs, msg)
+		return r.uploadCopyFailed(ctx, rs, target, workerTerminationMessage(&pod))
 	default:
+		if rs.Status.Upload != nil && rs.Status.Upload.SafetyCopy == nil {
+			if !podTakesSafetyCopy(&pod) {
+				// Started by an older operator: it keeps no old data.
+				return r.markCopyWithoutSafety(ctx, rs)
+			}
+			if err := r.recordSafetyCopyTaking(ctx, rs); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
 		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 	}
 }
@@ -1195,9 +1201,18 @@ func (r *RestoreReconciler) buildUploadReceiverPod(
 }
 
 // buildUploadCopyPod returns the copy-mode worker Pod. It mounts the staging
-// claim read-only and each copied target volume under /targets/<logicalName>.
+// claim read-write, for the safety copy (spec 048), and each copied target
+// volume under /targets/<logicalName>.
 func (r *RestoreReconciler) buildUploadCopyPod(
-	rs *gameplanev1alpha1.Restore, name string, target uploadTarget, kind string, sel *corev1.NodeSelector, fsGroup *int64,
+	rs *gameplanev1alpha1.Restore, target uploadTarget, kind string, sel *corev1.NodeSelector, fsGroup *int64,
+) *corev1.Pod {
+	return r.buildUploadWorkerPod(rs, uploadObjectName(rs, uploadCopySuffix), uploadCopyMode, target, kind, sel, fsGroup)
+}
+
+// buildUploadWorkerPod returns a copy or rollback worker Pod (spec 048): both
+// mount the same claims, in the same places, with the same environment.
+func (r *RestoreReconciler) buildUploadWorkerPod(
+	rs *gameplanev1alpha1.Restore, name, mode string, target uploadTarget, kind string, sel *corev1.NodeSelector, fsGroup *int64,
 ) *corev1.Pod {
 	volumes := []corev1.Volume{{
 		Name: uploadStagingVolume,
@@ -1205,7 +1220,7 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 			ClaimName: uploadObjectName(rs, uploadStagingSuffix),
 		}},
 	}}
-	mounts := []corev1.VolumeMount{{Name: uploadStagingVolume, MountPath: uploadStagingDir, ReadOnly: true}}
+	mounts := []corev1.VolumeMount{{Name: uploadStagingVolume, MountPath: uploadStagingDir}}
 	copyVols := uploadCopyVolumes(kind, target.volumes)
 	names := make([]string, 0, len(copyVols))
 	for i, v := range copyVols {
@@ -1219,7 +1234,10 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 		mounts = append(mounts, corev1.VolumeMount{Name: volName, MountPath: uploadTargetMountRoot + v.LogicalName})
 		names = append(names, v.LogicalName)
 	}
-	env := []corev1.EnvVar{{Name: "ARCHIVE_COPY_VOLUMES", Value: strings.Join(names, ",")}}
+	env := []corev1.EnvVar{
+		{Name: "ARCHIVE_COPY_VOLUMES", Value: strings.Join(names, ",")},
+		{Name: "ARCHIVE_COPY_SAFETY", Value: "true"},
+	}
 	if folder := uploadDropTopFolder(rs); folder != "" {
 		env = append(env, corev1.EnvVar{Name: "ARCHIVE_COPY_DROP_TOP_FOLDER", Value: folder})
 	}
@@ -1233,7 +1251,7 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 	pod := buildArchiveWorkerPod(archiveWorkerParams{
 		Name:                 name,
 		Namespace:            rs.Namespace,
-		Mode:                 uploadCopyMode,
+		Mode:                 mode,
 		UID:                  string(rs.UID),
 		AgentImage:           r.AgentImage,
 		AgentImagePullPolicy: r.AgentImagePullPolicy,
@@ -1279,8 +1297,12 @@ func (r *RestoreReconciler) deleteUploadResources(ctx context.Context, rs *gamep
 	}
 	objs := []client.Object{
 		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: uploadObjectName(rs, uploadCopySuffix), Namespace: rs.Namespace}},
-		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: uploadObjectName(rs, uploadStagingSuffix), Namespace: rs.Namespace}},
 	}
+	for n := int32(1); n <= maxRollbackAttempts; n++ {
+		objs = append(objs, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: rollbackPodName(rs, n), Namespace: rs.Namespace}})
+	}
+	// A kept staging claim has no owner any more, so it is left in place.
+	objs = append(objs, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: uploadObjectName(rs, uploadStagingSuffix), Namespace: rs.Namespace}})
 	for _, obj := range objs {
 		if err := deleteArchiveChild(ctx, r.Client, r.apiReader(), rs, "Restore", obj); err != nil {
 			return err
@@ -1289,8 +1311,17 @@ func (r *RestoreReconciler) deleteUploadResources(ctx context.Context, rs *gamep
 	return nil
 }
 
-// failUpload marks the Restore Failed, runs its cleanup and removes the upload objects.
+// failUpload marks the Restore Failed, runs its cleanup and removes the upload
+// objects. While the safety copy may hold the only copy of the server's old
+// data (spec 048: the copy or a roll-back ran), the staging claim is kept.
 func (r *RestoreReconciler) failUpload(ctx context.Context, rs *gameplanev1alpha1.Restore, msg string) (ctrl.Result, error) {
+	if safetyCopyInUse(rs) {
+		kept, err := r.keepForFailure(ctx, rs)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		msg += kept
+	}
 	res, err := r.fail(ctx, rs, msg)
 	if err != nil {
 		return res, err
