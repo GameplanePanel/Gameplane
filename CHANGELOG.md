@@ -73,6 +73,13 @@ experimental.
     `podSecurity.enforceRestricted=true`, keep the `restricted` label.
   - **Before you change a running install from `auto` to `true`,** stop the
     games that set no user.
+- **Breaking: some module and theme digests change.** A module or theme whose
+  files sit at the root of a `local` or `http` source was hashed without the
+  first letter of each file name. It is now hashed like every other one. If you
+  pinned such a module with `Module.spec.digest`, copy its new digest from the
+  catalog, or its next install stops with `DigestMismatch`. Modules without a
+  pin are pulled again once. OCI, git, uploaded and subfolder modules keep their
+  digest (PR #1543).
 - **Check TXT records you imported from a zone file.** They were stored with
   their quotes, so SPF and DKIM records did not work. New imports are correct,
   but old records are not changed: open each one and remove the quotes. See
@@ -137,6 +144,31 @@ experimental.
     has no storage names that volume.
   - Combined lists of servers, backups and schedules are marked as partial when
     a cluster you may read does not answer.
+- **Mods you added by hand are kept** when you remove a modpack, change the
+  game version afterwards, or cancel an install that makes a backup first
+  (PR #1543).
+- **Backups and schedules** (PR #1543):
+  - A short failure of the Kubernetes API no longer aborts a running backup or
+    fails a restore.
+  - A schedule that can never fire, such as 30 February, no longer creates
+    backups in a loop or wakes a server.
+- **Access and sign-in** (PR #1543):
+  - A primary admin can revoke an assignment while its cluster is offline,
+    through the API.
+  - Two single sign-on users whose names collide can both sign in.
+  - A finished ownership transfer no longer blocks later ones.
+- **Catalogs, modules and themes** (PR #1543):
+  - Installs from Thunderstore, uMod, Hangar and Factorio work.
+  - Docker Hub pull secrets work for private modules and themes, and SSH git
+    sources use the user in the URL.
+- **Game servers** (PR #1543):
+  - Changing the RCON password always restarts the server, so that the game and
+    the console use the same one.
+  - Config files whose path starts with a dot are copied.
+  - The file browser of a stopped server follows a version change.
+- **The dashboard keeps what you are doing** (PR #1543): uploads, staged
+  restores and "update all" survive a background refresh, logs no longer repeat
+  after a reconnect, and the module builder keeps your edits when you go back.
 - **Theme sources finish syncing on slow connections:** a sync that took longer
   than two minutes saved nothing and started again at once, so the theme
   catalog was never updated. Each theme is now saved as soon as it is checked,
