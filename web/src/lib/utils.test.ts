@@ -121,6 +121,9 @@ describe("parseQuantityToBytes", () => {
   it("returns 0 for an unknown unit", () => {
     expect(parseQuantityToBytes("5X")).toBe(0);
   });
+  it("reads a milli-suffixed canonical fractional Gi value as bytes, not mega", () => {
+    expect(parseQuantityToBytes("1181116006400m")).toBeCloseTo(1181116006.4);
+  });
 });
 
 describe("formatCores", () => {

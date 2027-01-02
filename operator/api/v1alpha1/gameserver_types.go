@@ -418,6 +418,11 @@ type GameServerModpackStatus struct {
 	// +optional
 	RequestID string `json:"requestId,omitempty"`
 
+	// WipeVolume is the mods volume the last removal empties, or "none" when
+	// there is nothing to empty. Empty when unknown.
+	// +optional
+	WipeVolume string `json:"wipeVolume,omitempty"`
+
 	// KeyShared reports the game container currently gets a shared CurseForge
 	// key from the server-owned Secret through the template's apiKeyEnv
 	// (valueFrom.secretKeyRef).

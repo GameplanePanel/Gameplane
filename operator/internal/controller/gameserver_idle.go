@@ -276,6 +276,10 @@ func wakeWindowDue(windows []string, asleepSince, now time.Time) (bool, time.Tim
 			return false, time.Time{}, fmt.Errorf("parse wake window %q: %w", w, err)
 		}
 		next := sched.Next(asleepSince)
+		// A zero time means the window never matches (e.g. Feb 30); it must not count as due.
+		if next.IsZero() {
+			continue
+		}
 		if !next.After(now) {
 			return true, time.Time{}, nil
 		}

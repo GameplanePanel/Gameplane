@@ -398,6 +398,12 @@ describe("parseMemQuantity decimal SI fallback", () => {
     expect(result?.unit).toBe("Ki");
     expect(result?.value).toBeCloseTo(0.488, 2);
   });
+
+  it("reads a milli-suffixed canonical 1.1Gi as 1.1 Gi", () => {
+    const result = parseMemQuantity("1181116006400m");
+    expect(result?.unit).toBe("Gi");
+    expect(result?.value).toBeCloseTo(1.1, 2);
+  });
 });
 
 describe("parseCpuQuantity invalid branches", () => {

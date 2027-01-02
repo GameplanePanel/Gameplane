@@ -38,6 +38,19 @@ func matchesRuntime(v registry.Version, loader, gameVersion string) bool {
 	return (loader == "" || loaderRuns(loader, v)) && (gameVersion == "" || slices.Contains(v.GameVersions, gameVersion))
 }
 
+// publishedDimensions returns the loader and game version a provider can tag on
+// its versions. A dimension the registry never publishes cannot be checked, so
+// it is skipped rather than refusing every install.
+func publishedDimensions(provider, loader, gameVersion string) (string, string) {
+	switch provider {
+	case "thunderstore", "umod", "spigot", "github":
+		return "", ""
+	case "factorio":
+		return "", gameVersion
+	}
+	return loader, gameVersion
+}
+
 // Match the sidecar's effective host allowlist when previewing and resolving
 // an artifact. Redirects and resolved IPs are checked by the downloader.
 func catalogDownload(tmpl *unstructured.Unstructured, file access.ContentFile) bool {
@@ -82,7 +95,8 @@ func ContentResolver(set registrySet) access.ContentResolver {
 			return out, err
 		}
 		v, ok := catalogVersion(versions, version)
-		if !ok || !matchesRuntime(v, loader, gv) {
+		wantLoader, wantGV := publishedDimensions(provider, loader, gv)
+		if !ok || !matchesRuntime(v, wantLoader, wantGV) {
 			return out, errors.New("catalog version unavailable")
 		}
 		matches := 0

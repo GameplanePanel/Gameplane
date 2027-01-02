@@ -739,6 +739,10 @@
     "defaultMessage": "The approved backup destination is missing, has changed or is incomplete.",
     "description": "BackupSchedule condition when the approved repository is no longer usable."
   },
+  "condition.schedulevalid.neverfires": {
+    "defaultMessage": "The schedule never matches a real date, so it creates no backups.",
+    "description": "ScheduleValid condition for a valid cron expression that never matches, such as 30 February."
+  },
   "condition.schedulevalid.targetreplaced": {
     "defaultMessage": "The server authorized for this schedule is no longer present.",
     "description": "A schedule cannot target another server created under the same name."

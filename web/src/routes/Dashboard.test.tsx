@@ -327,6 +327,19 @@ describe("DashboardPage", () => {
     }
   });
 
+  it("does not describe a deleted backup as backed up", async () => {
+    server.use(
+      http.get("/admin/audit", () =>
+        HttpResponse.json([
+          makeAudit({ id: 1, actor: "ada", method: "DELETE", path: "/api/v1/backups/nightly", target: "nightly" }),
+        ]),
+      ),
+    );
+    renderWithQuery(<DashboardPage />);
+    expect(await screen.findByText("ada deleted nightly")).toBeInTheDocument();
+    expect(screen.queryByText("ada backed up nightly")).not.toBeInTheDocument();
+  });
+
   it("describes login audit rows as sign-ins", async () => {
     server.use(
       http.get("/admin/audit", () =>

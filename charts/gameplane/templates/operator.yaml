@@ -266,6 +266,36 @@ subjects:
     namespace: {{ $.Release.Namespace }}
 ---
 {{- end }}
+{{- $moduleNS := .Values.operator.moduleNamespace | default .Release.Namespace }}
+{{- if and (not (and (eq (include "gameplane.apiEnabled" .) "true") (not .Values.api.standalone))) (ne $moduleNS .Release.Namespace) }}
+# Without the native API, verified module proofs and translations are written to the module namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-operator-module-configmaps
+  namespace: {{ $moduleNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-operator-module-configmaps
+  namespace: {{ $moduleNS }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-operator-module-configmaps
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-operator
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
 # Spec 035 key sharing: the operator reads exactly one managed Secret (the
 # CurseForge key the API stores) in the credentials namespace, uncached via the
 # API reader. resourceNames-scoped, get only, so no list/watch and no

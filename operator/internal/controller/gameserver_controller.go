@@ -2971,6 +2971,14 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 	// a path holding a single quote must stay one word, never end the quoting.
 	dest := shellSingleQuote(mountPath + "/")
 	cpCmd := "cp -RL " + configFilesStagingPath + "/* " + dest
+	findTargets := "./*"
+	if hasDotConfigFile(tmpl) {
+		// The plain glob skips dot entries, and a literal glob fails when nothing
+		// visible is staged, so the visible entries are copied only when present.
+		cpCmd = "if [ -n \"$(ls " + configFilesStagingPath + ")\" ]; then cp -RL " + configFilesStagingPath + "/* " + dest + " || exit 1; fi; " +
+			"for p in " + configFilesStagingPath + "/.[!.]*; do [ -e \"$p\" ] || continue; cp -RL \"$p\" " + dest + " || exit 1; done"
+		findTargets = "./* ./.[!.]*"
+	}
 	var security *corev1.SecurityContext
 
 	// Newly created files must inherit the declared shared group even on
@@ -2983,7 +2991,7 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 		// root-owned, shared-group-writable file, but cannot chmod that file.
 		// Inspect the current group/mode before mutating so repeat starts and
 		// profile upgrades do not require ownership of already-correct files.
-		cpCmd += fmt.Sprintf(" && cd %s && find ./* -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest=%s\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, dest, group, group)
+		cpCmd += fmt.Sprintf(" && cd %s && find %s -follow \\( -type f -o -type d \\) | while IFS= read -r p; do dest=%s\"$p\"; group=$(stat -c %%g \"$dest\") || exit 1; [ \"$group\" = %d ] || chgrp %d \"$dest\" || exit 1; mode=$(stat -c %%a \"$dest\") || exit 1; [ $((0$mode & 0020)) -ne 0 ] || chmod g+w \"$dest\" || exit 1; done", configFilesStagingPath, findTargets, dest, group, group)
 	}
 
 	return corev1.Container{
@@ -3000,6 +3008,17 @@ func buildConfigInitContainerResolved(image string, tmpl *gameplanev1alpha1.Game
 			{Name: "data", MountPath: mountPath},
 		},
 	}
+}
+
+// hasDotConfigFile reports whether a configFiles path starts with a dot, so the
+// staged entry is one the plain * glob would skip.
+func hasDotConfigFile(tmpl *gameplanev1alpha1.GameTemplate) bool {
+	for _, cf := range tmpl.Spec.ConfigFiles {
+		if strings.HasPrefix(cf.Path, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 // shellSingleQuote returns s as one single-quoted POSIX shell word. A single

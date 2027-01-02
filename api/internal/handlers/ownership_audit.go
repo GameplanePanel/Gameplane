@@ -83,9 +83,20 @@ func (t *ownershipTransfer) reviewTransfer(r *http.Request, obj *unstructured.Un
 	if id != targetScope(b.Server.Target) || server.Target.UID != b.Server.Target.UID || server.Target.Name != b.Server.Target.Name {
 		return "", id, hidden
 	}
-	if server.Object.GetAnnotations()[transferReceiptAnnotation] != "" {
-		if err := h.finishTransfer(ctx, server.Object, id, ""); err != nil {
-			return "", id, err
+	if raw := server.Object.GetAnnotations()[transferReceiptAnnotation]; raw != "" {
+		// Only a journal row still pending for this operation has anything to finish.
+		// A consumed receipt can outlive its server UID or cluster registration.
+		var stamp transferStamp
+		var pending bool
+		if json.Unmarshal([]byte(raw), &stamp) == nil && stamp.OperationID != "" {
+			if err := h.db.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM access_owner_transfer_journal WHERE operation_id=?)", stamp.OperationID).Scan(&pending); err != nil {
+				return "", id, fmt.Errorf("read ownership transfer journal: %w", err)
+			}
+		}
+		if pending {
+			if err := h.finishTransfer(ctx, server.Object, id, ""); err != nil {
+				return "", id, err
+			}
 		}
 		// Retrying a committed transfer after a lost response also repairs its
 		// audit event. Do not create a second operation for the same owner.

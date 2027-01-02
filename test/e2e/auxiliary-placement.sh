@@ -32,10 +32,23 @@ cleanup() {
     k label node "$node" "$key-" >/dev/null || true
   done
   k delete gameserver "$local_game" "$csi_game" -n "$ns" --ignore-not-found --wait=false
-  k delete gametemplate "$local_game" --ignore-not-found --wait=false
+  # The template-in-use policy refuses the delete until the operator has seen
+  # both servers go. A refusal must not skip restoring the operator below.
+  local template_removed=
+  for _ in {1..60}; do
+    if k delete gametemplate "$local_game" --ignore-not-found --wait=false; then
+      template_removed=1
+      break
+    fi
+    sleep 2
+  done
   k -n default delete pod aux-worker-drill-client --ignore-not-found --wait=false >/dev/null || true
   k patch "$op" -n "$panel" --type=json --patch-file "$work/restore.json" >/dev/null
   k rollout status "$op" -n "$panel" --timeout=3m
+  if [[ -z "$template_removed" ]]; then
+    echo "gametemplate $local_game is still in use after its servers were deleted" >&2
+    exit 1
+  fi
 }
 trap cleanup EXIT
 wait_for() {

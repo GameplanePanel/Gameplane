@@ -565,6 +565,26 @@ func TestMaterializeConfig_PasswordValueChangesHash(t *testing.T) {
 	}
 }
 
+func TestMaterializeConfig_RCONPasswordAppliedOnRestartRollsPod(t *testing.T) {
+	schema := []gameplanev1alpha1.ConfigField{{Name: "RCON_PASSWORD", Type: "password", ApplyOnRestart: true}}
+	gs1, tmpl := configFixtures(schema, map[string]string{"RCON_PASSWORD": "one"})
+	tmpl.Spec.RCON = &gameplanev1alpha1.RCONSpec{Protocol: "source", PasswordEnv: "RCON_PASSWORD"}
+	gs2, _ := configFixtures(schema, map[string]string{"RCON_PASSWORD": "two"})
+
+	mc1, err := materializeConfig(gs1, tmpl)
+	if err != nil {
+		t.Fatalf("materializeConfig: %v", err)
+	}
+	mc2, err := materializeConfig(gs2, tmpl)
+	if err != nil {
+		t.Fatalf("materializeConfig: %v", err)
+	}
+	// The agent reads the RCON password live, so the game must restart with it.
+	if mc1.hash == "" || mc1.hash == mc2.hash {
+		t.Errorf("rotating an applyOnRestart RCON password must change the config hash: %q vs %q", mc1.hash, mc2.hash)
+	}
+}
+
 func TestMaterializeConfig_FileTargetUnsetIsAllowed(t *testing.T) {
 	// A declared-but-unset file field must not block servers that
 	// don't use it; only a value we would have to drop is an error.

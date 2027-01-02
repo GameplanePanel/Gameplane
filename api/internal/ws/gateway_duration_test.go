@@ -14,6 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 )
 
 func durationGatewayResolver(t *testing.T, handler http.Handler) *agentGatewayResolver {
@@ -171,5 +173,34 @@ func TestGatewayStreamHandshakeHonorsOperationPolicy(t *testing.T) {
 	}
 	if _, err := transport.endpoint(target, http.MethodGet, "/scoped/files/download", "", true); err == nil {
 		t.Fatal("file download accepted through WebSocket transport")
+	}
+}
+
+// A backup export whose worker holds its first byte past the 30 s header
+// timeout must still reach the browser.
+func TestBackupExportDownloadWaitsForGatewayHeaders(t *testing.T) {
+	resolver := durationGatewayResolver(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(31 * time.Second):
+			_, _ = io.WriteString(w, "archive-bytes")
+		case <-r.Context().Done():
+		}
+	}))
+	_, transport, err := resolver.resolve(t.Context(), "remote", agentTarget{name: "alpha", namespace: "gameplane-games"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &CaptureGatewayClient{resolver: resolver}
+	target := gatewayprotocol.BackupExportTarget{Target: transport.target, Export: "export-one", ExportUID: "export-uid"}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	resp, err := client.BackupExportDownload(ctx, target, http.Header{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || err != nil || string(body) != "archive-bytes" {
+		t.Fatalf("status=%d body=%q err=%v", resp.StatusCode, body, err)
 	}
 }

@@ -800,6 +800,39 @@ func TestSchedule_NewScheduleDoesNotFireImmediately(t *testing.T) {
 	})
 }
 
+// TestSchedule_NeverFiringCronSetsConditionAndNoBackup — a cron expression that
+// never matches (Feb 30) is valid syntax but must record ScheduleValid=False
+// with reason NeverFires and must not fire Backups.
+func TestSchedule_NeverFiringCronSetsConditionAndNoBackup(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withScheduleReconciler())
+
+	if err := k8sClient.Create(context.Background(), buildResticRepoSecret(ns, "repo")); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	if err := k8sClient.Create(context.Background(),
+		buildBackupSchedule(ns, "smp-sched", "smp", "repo", "0 0 30 2 *", nil)); err != nil {
+		t.Fatalf("create schedule: %v", err)
+	}
+
+	eventually(t, func() (bool, string) {
+		c := meta.FindStatusCondition(getSchedule(t, ns, "smp-sched").Status.Conditions, "ScheduleValid")
+		if c == nil {
+			return false, "ScheduleValid condition not set"
+		}
+		if c.Status != metav1.ConditionFalse || c.Reason != "NeverFires" {
+			return false, fmt.Sprintf("ScheduleValid = %s reason %s, want False NeverFires", c.Status, c.Reason)
+		}
+		return true, ""
+	})
+	consistently(t, time.Second, func() (bool, string) {
+		if bs := listBackupsForSchedule(t, ns, "smp-sched"); len(bs) > 0 {
+			return false, "never-firing schedule created a Backup"
+		}
+		return true, ""
+	})
+}
+
 // freezeSchedule pins a schedule's LastScheduleTime to "now" so the
 // next firing is far in the future (whatever the cron). Used by
 // retention tests to keep the namespace's Backup count stable.

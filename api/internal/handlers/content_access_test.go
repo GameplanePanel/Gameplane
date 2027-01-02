@@ -503,3 +503,47 @@ func TestModpackStatusDropsDetailsAfterLosingFullRead(t *testing.T) {
 		}
 	}
 }
+
+// Registries that never publish a loader or game version must not block installs on loader-declaring servers.
+func TestCatalogInstallChecksOnlyPublishedDimensions(t *testing.T) {
+	rt, _, k, _ := contentTestPlacement(t)
+	templates := k.Dynamic.Resource(kube.GVRs["templates"])
+	tmpl, err := templates.Get(t.Context(), "game", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := registry.File{Filename: "approved.jar", DownloadURL: "https://cdn/approved.jar", Primary: true}
+	for _, tc := range []struct {
+		name     string
+		provider string
+		loader   string
+		version  registry.Version
+		allowed  bool
+	}{
+		{"thunderstore resolves on a loader server", "thunderstore", "bepinex", registry.Version{ID: "v1", Files: []registry.File{file}}, true},
+		{"hangar paper plugin on paper", "hangar", "paper", registry.Version{ID: "v1", Loaders: []string{"paper"}, Files: []registry.File{file}}, true},
+		{"hangar paper plugin refused on forge", "hangar", "forge", registry.Version{ID: "v1", Loaders: []string{"paper"}, Files: []registry.File{file}}, false},
+		{"modrinth version without loaders refused", "modrinth", "bepinex", registry.Version{ID: "v1", Files: []registry.File{file}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := unstructured.SetNestedSlice(tmpl.Object, []any{map[string]any{"provider": tc.provider}}, "spec", "capabilities", "mods", "registry", "providers"); err != nil {
+				t.Fatal(err)
+			}
+			if err := unstructured.SetNestedSlice(tmpl.Object, []any{map[string]any{"id": "v1", "default": true, "loader": tc.loader}}, "spec", "versions"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := templates.Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			s, err := rt.Resolve(t.Context(), "local", scope.DefaultNamespace, "arena")
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg := &fakeVersionsProvider{byProject: map[string][]registry.Version{"project": {tc.version}}}
+			f, err := ContentResolver(fakeSet{p: reg})(t.Context(), s, tc.provider, "project", "v1", "")
+			if (err == nil) != tc.allowed || tc.allowed && f.URL != file.DownloadURL {
+				t.Fatalf("file %#v err %v", f, err)
+			}
+		})
+	}
+}

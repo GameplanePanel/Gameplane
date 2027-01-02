@@ -313,6 +313,33 @@ describe("LogsTab", () => {
     await waitFor(() => expect(screen.getByText(/3 lines/)).toBeInTheDocument());
   });
 
+  it("counts each newline-terminated frame as its own lines", async () => {
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg("first line\n"));
+    act(() => sockets[0].sendMsg("second line\r\n"));
+    await waitFor(() => expect(screen.getByText("2 lines")).toBeInTheDocument());
+  });
+
+  it("shows one copy of the replay after a reconnect in replay mode", async () => {
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg("only line\n"));
+    await waitFor(() => expect(screen.getByText("1 line")).toBeInTheDocument());
+    act(() => sockets[0].closeEv());
+    act(() => sockets[0].open());
+    act(() => sockets[0].sendMsg("only line\n"));
+    await waitFor(() => expect(screen.getByText("1 line")).toBeInTheDocument());
+  });
+
+  it("keeps earlier lines when a live socket reconnects", async () => {
+    render(<GrantedLogs name="alpha" actions={["logs.live"]} />);
+    act(() => sockets[0].sendMsg("first line\n"));
+    await waitFor(() => expect(screen.getByText("1 line")).toBeInTheDocument());
+    act(() => sockets[0].closeEv());
+    act(() => sockets[0].open());
+    act(() => sockets[0].sendMsg("later line\n"));
+    await waitFor(() => expect(screen.getByText("2 lines")).toBeInTheDocument());
+  });
+
   it("filters lines by user-typed substring", async () => {
     render(<GrantedLogs name="alpha" />);
     act(() => sockets[0].sendMsg("error: bad config\ninfo: starting up"));

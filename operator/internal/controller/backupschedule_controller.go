@@ -128,6 +128,19 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		prev = sched.Status.LastScheduleTime.Time
 	}
 	next := expr.Next(prev)
+	// A zero time means no tick exists within the search horizon (e.g. Feb 30).
+	// Without this it would look overdue and fire a Backup on every reconcile.
+	if next.IsZero() {
+		sched.Status.NextScheduleTime = nil
+		sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{
+			Type:               conditionScheduleValid,
+			Status:             metav1.ConditionFalse,
+			Reason:             "NeverFires",
+			Message:            "schedule never fires",
+			ObservedGeneration: sched.Generation,
+		})
+		return ctrl.Result{}, r.persistStatus(ctx, before, &sched)
+	}
 
 	// Track the in-flight (non-terminal) Backups this schedule owns: they
 	// drive the concurrency decision and are surfaced in status.Active.

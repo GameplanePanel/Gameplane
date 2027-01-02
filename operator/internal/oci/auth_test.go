@@ -164,3 +164,21 @@ func TestBase64Decode(t *testing.T) {
 		t.Fatalf("err=%v got=%q", err, got)
 	}
 }
+
+// oras-go asks the credential function for the dial host, which is
+// registry-1.docker.io for a docker.io reference.
+func TestCredentialFromSecret_DockerHubDialHost(t *testing.T) {
+	for _, key := range []string{"https://index.docker.io/v1/", "docker.io"} {
+		authStr := base64.StdEncoding.EncodeToString([]byte("user:pw"))
+		payload := `{"auths":{"` + key + `":{"auth":"` + authStr + `"}}}`
+		cli := newFakeClient(t, makeDockerSecret(t, payload)).Build()
+		fn, err := CredentialFromSecret(context.Background(), cli, "ns", &corev1.LocalObjectReference{Name: "ps"})
+		if err != nil {
+			t.Fatalf("err: %v", err)
+		}
+		cred, err := fn(context.Background(), "registry-1.docker.io")
+		if err != nil || cred.Username != "user" || cred.Password != "pw" {
+			t.Fatalf("key %q: got %+v, %v", key, cred, err)
+		}
+	}
+}

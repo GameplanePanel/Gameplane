@@ -394,7 +394,7 @@ function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPage
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
                             {u.editable && (canEditProfile || assignable.includes(u.role)) && <DropdownItem
                               key="edit"
-                              onPress={() => setEditing(u)}
+                              onPress={() => { save.reset(); setEditing(u); }}
                             >
                               <div className="flex items-center gap-2">
                                 <Pencil className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.edit_user", defaultMessage: "Edit user", description: "Users: menu item that opens the edit dialog for a user; keep it short" })}</div>
@@ -409,7 +409,7 @@ function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPage
                             {u.editable && assignable.includes(u.role) && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
-                                onPress={() => setReturning(u)}
+                                onPress={() => { returnToSso.reset(); setReturning(u); }}
                               >
                                 <div className="flex items-center gap-2">
                                   <RotateCcw className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.return_to_sso_control", defaultMessage: "Return to SSO control", description: "Users: menu item, edit-dialog button and confirm button that let the SSO rules set a hand-set user's role again; keep it short" })}</div>
@@ -519,7 +519,7 @@ function UsersContent({location, onNavigate, me, identityUnavailable}: UsersPage
                   variant="outline"
                   size="sm"
                   className="h-8 gap-1.5 text-[13px] font-medium"
-                  onPress={() => setReturning(editing)}
+                  onPress={() => { returnToSso.reset(); setReturning(editing); }}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.routes.users.return_to_sso_control", defaultMessage: "Return to SSO control", description: "Users: menu item, edit-dialog button and confirm button that let the SSO rules set a hand-set user's role again; keep it short" })}</Button>
               )}

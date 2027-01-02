@@ -319,6 +319,7 @@ func modpackStart(
 	}
 	next.ObservedGeneration = gs.Generation
 	next.Message = ""
+	next.WipeVolume = ""
 	if backupName != "" {
 		next.Applied = applied
 		next.Phase = gameplanev1alpha1.ModpackPhaseBackingUp
@@ -405,6 +406,9 @@ func (r *GameServerReconciler) patchModpackStatus(
 func (r *GameServerReconciler) reconcileModpackChange(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
 ) error {
+	if err := r.backfillWipeVolume(ctx, gs); err != nil {
+		return err
+	}
 	if st := gs.Status.Modpack; st != nil &&
 		(st.Phase == gameplanev1alpha1.ModpackPhaseBackingUp || st.Phase == gameplanev1alpha1.ModpackPhaseBackupFailed) {
 		done, err := r.driveModpackBackup(ctx, gs, tmpl)
@@ -432,7 +436,64 @@ func (r *GameServerReconciler) reconcileModpackChange(
 			return r.patchModpackStatus(ctx, gs, next)
 		}
 	}
+	stampWipeVolume(gs, tmpl, first)
 	return r.patchModpackStatus(ctx, gs, first)
+}
+
+// modpackNoWipeVolume is a WipeVolume that matches no pod volume (those start
+// with mods- or cmods-), so nothing is emptied.
+const modpackNoWipeVolume = "none"
+
+// stampWipeVolume records the mods volume a removal is about to empty. A
+// cancelled change on a server without a pack ends Applied like a finished
+// removal does, but must not empty mods added by hand.
+func stampWipeVolume(
+	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, next *gameplanev1alpha1.GameServerModpackStatus,
+) {
+	if next.Applied != nil {
+		return
+	}
+	next.WipeVolume = modpackNoWipeVolume
+	if next.Phase != gameplanev1alpha1.ModpackPhaseApplying {
+		return
+	}
+	ver, err := resolveVersion(gs, tmpl)
+	if err != nil || ver == nil {
+		return
+	}
+	if mount := modVolumeMount(tmpl, ver); mount != nil {
+		next.WipeVolume = mount.Name
+	}
+}
+
+// backfillWipeVolume fills WipeVolume for a removal recorded before the field
+// existed, from the wipe init the live StatefulSet still runs. It reads live
+// because the cache may hold the pre-write object.
+func (r *GameServerReconciler) backfillWipeVolume(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
+	st := gs.Status.Modpack
+	if st == nil || st.Applied != nil || st.WipeVolume != "" ||
+		(st.Phase != gameplanev1alpha1.ModpackPhaseApplying && st.Phase != gameplanev1alpha1.ModpackPhaseApplied) {
+		return nil
+	}
+	var ss appsv1.StatefulSet
+	if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("get StatefulSet for modpack wipe volume of %s: %w", gs.Name, err)
+	}
+	if !currentServerWorkload(&ss, gs) {
+		return nil
+	}
+	for i := range ss.Spec.Template.Spec.InitContainers {
+		c := &ss.Spec.Template.Spec.InitContainers[i]
+		if c.Name == modpackWipeInitName && len(c.VolumeMounts) > 0 {
+			next := st.DeepCopy()
+			next.WipeVolume = c.VolumeMounts[0].Name
+			return r.patchModpackStatus(ctx, gs, next)
+		}
+	}
+	return nil
 }
 
 // driveModpackBackup advances a change parked in BackingUp or BackupFailed.
@@ -478,6 +539,7 @@ func (r *GameServerReconciler) driveModpackBackup(
 			return false, nil
 		}
 		next.BackupName = st.BackupName
+		stampWipeVolume(gs, tmpl, next)
 		return true, r.patchModpackStatus(ctx, gs, next)
 	case gameplanev1alpha1.BackupPhaseFailed:
 		next := st.DeepCopy()
@@ -724,7 +786,8 @@ func modpackWipeInit(
 		return nil
 	}
 	mount := modVolumeMount(tmpl, ver)
-	if mount == nil {
+	// A version or loader change swaps the mods volume; only the removal's own volume is emptied.
+	if mount == nil || (st.WipeVolume != "" && mount.Name != st.WipeVolume) {
 		return nil
 	}
 	marker := path.Join(mount.MountPath, fmt.Sprintf("%s%d", modpackWipeMarkerPrefix, st.ObservedGeneration))

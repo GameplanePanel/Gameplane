@@ -390,9 +390,7 @@ func main() {
 	releaseNamespace := cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace)
 	sftpTokens := &handlers.SFTPTokenFollower{
 		Record: sftpRecord, Changed: addons.Subscribe(), Kube: k8s, Namespace: releaseNamespace, Logger: logger,
-		Seed: func(ctx context.Context, raw string) error {
-			return sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, raw)
-		},
+		Seed: seedSFTPServiceToken(sessions),
 	}
 	go sftpTokens.Run(ctx)
 
@@ -1300,6 +1298,20 @@ func requestTimeout(d time.Duration) func(http.Handler) http.Handler {
 			}
 			timedNext.ServeHTTP(w, req)
 		})
+	}
+}
+
+// seedSFTPServiceToken registers the chart's local SFTP token. SeedSFTPServiceToken returns nil at the
+// active token limit, so the token is checked here and an inactive one is reported, and retried later.
+func seedSFTPServiceToken(sessions *auth.SessionStore) func(context.Context, string) error {
+	return func(ctx context.Context, raw string) error {
+		if err := sessions.SeedSFTPServiceToken(ctx, scope.DefaultCluster, raw); err != nil {
+			return err
+		}
+		if _, _, err := sessions.AuthenticateSFTPService(ctx, raw); err != nil {
+			return fmt.Errorf("sftp service token is not active: %w", err)
+		}
+		return nil
 	}
 }
 

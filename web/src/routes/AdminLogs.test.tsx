@@ -297,6 +297,38 @@ describe("AdminLogsPage", () => {
     expect(screen.queryByText(/time=/)).toBeNull();
   });
 
+  it("replaces the replayed tail on a follow reconnect instead of repeating it", async () => {
+    const user = userEvent.setup();
+    const first = pushableRes("gameplane-api-0");
+    const second = pushableRes("gameplane-api-0");
+    fetchMock.mockResolvedValueOnce(logRes("old line\n", "gameplane-api-0"))
+      .mockResolvedValueOnce(first.res)
+      .mockResolvedValueOnce(second.res);
+    render(<AdminLogsPage />);
+    await screen.findByText("old line");
+
+    await user.click(screen.getByRole("switch", { name: "Follow" }));
+    await act(async () => {
+      first.push("old line\n");
+      first.close();
+    });
+    // The reconnect replays the tail from the server, so "old line" must not be appended a second time.
+    await act(async () => {
+      second.push("old line\nnew line\n");
+    });
+    expect(await screen.findByText("new line", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getAllByText("old line")).toHaveLength(1);
+  });
+
+  it("reads the Kubernetes timestamp prefix ahead of a structured log line", async () => {
+    const line = '2026-01-01T00:00:00.000000000Z {"level":"ERROR","msg":"boom"}';
+    fetchMock.mockImplementation(() => Promise.resolve(logRes(`${line}\n`, "gameplane-api-0")));
+    render(<AdminLogsPage />);
+
+    expect(await screen.findByText("boom")).toHaveClass("text-[var(--danger)]");
+    expect(screen.getByText("2026-01-01T00:00:00.000000000Z")).toBeInTheDocument();
+  });
+
   it("stops auto-scrolling when the user scrolls up and resumes at the bottom", async () => {
     const stream = pushableRes("gameplane-api-0");
     fetchMock.mockImplementation(() => Promise.resolve(stream.res));

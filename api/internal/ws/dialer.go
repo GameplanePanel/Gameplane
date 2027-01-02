@@ -296,6 +296,10 @@ func (p *proxy) filesRename() http.HandlerFunc {
 	})
 }
 
+// consoleReplyReadLimit caps one console reply from the agent. A single Source
+// RCON reply can reach 8 MiB, and JSON escaping can grow it several times.
+const consoleReplyReadLimit = 64 << 20
+
 // A log request must use the same registered workload client and UID as
 // dispatch, even if resolving the gateway or the agent took a long time.
 func (p *proxy) logTarget(req *http.Request, target agentTarget) bool {
@@ -362,6 +366,9 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = upConn.Close(websocket.StatusNormalClosure, "") }()
+		if agentPath == "/console" {
+			upConn.SetReadLimit(consoleReplyReadLimit)
+		}
 		if !StreamAuthorized(req.Context()) {
 			_ = downConn.Close(websocket.StatusPolicyViolation, "stream access changed")
 			return

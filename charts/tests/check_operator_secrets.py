@@ -82,6 +82,22 @@ def main():
         render({"api": {"enabled": False}, **values}, failure="dedicated namespace")
     check({"api": {"enabled": False}, "operator": {"gameNamespaces": ["remote-games"]}},
           {"gameplane-games", "remote-games"}, {"gameplane-games", "remote-games", "gameplane-system"})
+    # Operator-only installs with a custom module namespace need their own ConfigMap grant.
+    module_role = "gameplane-operator-module-configmaps"
+    custom = render({"api": {"enabled": False}, "operator": {"moduleNamespace": "catalog"}}, namespace="gameplane-system")
+    roles = [obj for obj in custom if obj["kind"] == "Role" and obj["metadata"]["name"] == module_role]
+    assert [obj["metadata"]["namespace"] for obj in roles] == ["catalog"], roles
+    assert roles[0]["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["create", "update", "delete"]}]
+    bindings = [obj for obj in custom if obj["kind"] == "RoleBinding" and obj["metadata"]["name"] == module_role]
+    assert len(bindings) == 1 and bindings[0]["metadata"]["namespace"] == "catalog", bindings
+    assert bindings[0]["roleRef"]["name"] == module_role
+    assert bindings[0]["subjects"] == [{"kind": "ServiceAccount", "name": "gameplane-operator", "namespace": "gameplane-system"}]
+    # The default module namespace is the release namespace, which leader election already covers.
+    default = render({"api": {"enabled": False}}, namespace="gameplane-system")
+    assert not [obj for obj in default if obj["kind"] == "Role" and obj["metadata"]["name"] == module_role]
+    # With the native API, the credentials Role is the only grant and must not be duplicated.
+    api = render({"operator": {"moduleNamespace": "catalog"}}, namespace="gameplane-system")
+    assert [obj["metadata"]["namespace"] for obj in api if obj["kind"] == "Role" and obj["metadata"]["name"] == module_role] == ["gameplane-system-credentials"]
     # Valid release namespaces may already occupy the entire DNS label.
     # Two sharing a long prefix must still get distinct credential stores.
     long_targets = set()

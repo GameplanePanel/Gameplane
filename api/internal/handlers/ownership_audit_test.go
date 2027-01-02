@@ -329,3 +329,53 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	call(next, 204)
 	checkPublic(nextToken, 404)
 }
+
+func TestOwnerTransferIgnoresConsumedReceipt(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	ns := scope.DefaultNamespace
+	old := seedUser(t, store, "old", assignedServersOnly, "recipient-password")
+	next := seedUser(t, store, "new", assignedServersOnly, "recipient-password")
+	admin := bindingTestAdmin(t, store)
+	perms, err := auth.LoadPrimaryPerms(t.Context(), store.DB, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditor := audit.New(store)
+	rt := &access.Runtime{Store: store, Registry: reg}
+	k, _ := reg.Get("remote")
+	obj := fleetObject("GameServer", ns, "arena", "server-uid")
+	testObjectIdentity(obj)
+	// A receipt from an earlier transfer whose journal row was already consumed.
+	stale, err := json.Marshal(transferStamp{OperationID: "consumed", ServerUID: "previous-uid", Before: old, After: old,
+		Scope: scope.WorkloadIdentity{Cluster: "remote", Namespace: ns, RegistrationUID: "previous-registration"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(old, 10), transferReceiptAnnotation: string(stale)})
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	if _, err := servers.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(audit.Middleware(auditor))
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &auth.User{ID: admin, Username: "workload-test-admin", Perms: perms})))
+		})
+	})
+	r.Use(rbac.MiddlewareWithServerAccess(rt, rbac.NewFileAccess(reg, reg)))
+	MountOwnership(r, reg, store, auditor)
+	w := rawBindingRequest(t, r, "POST", "/servers/arena:transfer?cluster=remote&namespace="+ns, transferReq{UserID: next})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("transfer after a consumed receipt returned %d: %s", w.Code, w.Body)
+	}
+	live, err := servers.Get(t.Context(), "arena", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current transferStamp
+	if live.GetAnnotations()[ownerIDAnnotation] != strconv.FormatInt(next, 10) || json.Unmarshal([]byte(live.GetAnnotations()[transferReceiptAnnotation]), &current) != nil ||
+		current.OperationID == "" || current.OperationID == "consumed" || current.ServerUID != "server-uid" {
+		t.Fatal("transfer did not replace the consumed receipt", live.GetAnnotations())
+	}
+}

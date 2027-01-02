@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button, Input, ListBox, Select, Switch } from "@heroui/react";
 import { TextOption } from "@/components/ui/TextOption";
 import { AlertCircle, X } from "lucide-react";
@@ -36,6 +36,17 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
   const invalidCA = tunnel?.frp?.caCertificate !== stored?.frp?.caCertificate &&
     !publicCertificatePem(tunnel?.frp?.caCertificate);
   const providerLabel = intl.formatMessage({ id: "web.routes.tabs.settings.networking.provider", defaultMessage: "Provider", description: "Networking: field label for the tunnel provider picker." });
+
+  // Keep the raw tags text while typing so a comma survives until the next tag is typed.
+  const storedTags = tunnel?.tailscale?.tags ?? [];
+  const storedTagsJoined = storedTags.join(", ");
+  const [tagDraft, setTagDraft] = useState({ from: storedTagsJoined, text: storedTagsJoined });
+  if (tagDraft.from !== storedTagsJoined) {
+    setTagDraft({
+      from: storedTagsJoined,
+      text: parseTailscaleTags(tagDraft.text).join() === storedTags.join() ? tagDraft.text : storedTagsJoined,
+    });
+  }
 
   // Compute tunnel configuration validity.
   let computedValidityError: string | null = null;
@@ -271,24 +282,21 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
               </Field>
               <Field label={intl.formatMessage({ id: "web.routes.tabs.settings.networking.tags", defaultMessage: "Tags", description: "Networking: field label for the optional Tailscale tags" })} hint={intl.formatMessage({ id: "web.routes.tabs.settings.networking.comma_separated_tags_optional", defaultMessage: "Comma-separated tags (optional).", description: "Networking: hint under the Tailscale tags field saying tags are comma-separated and optional" })}>
                 <Input
-                  value={(tunnel.tailscale?.tags ?? []).join(", ")}
-                  onChange={(e) =>
+                  value={tagDraft.text}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    setTagDraft({ from: storedTagsJoined, text });
                     setNet({
                       ...net,
                       tunnel: {
                         ...tunnel,
                         tailscale: {
                           hostname: tunnel.tailscale?.hostname,
-                          tags: e.target.value
-                            ? e.target.value
-                                .split(",")
-                                .map((t) => t.trim())
-                                .filter(Boolean)
-                            : undefined,
+                          tags: text ? parseTailscaleTags(text) : undefined,
                         },
                       },
-                    })
-                  }
+                    });
+                  }}
                   placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.networking.tag_server_tag_minecraft", defaultMessage: "tag:server, tag:minecraft", description: "Networking: example placeholder in the Tailscale tags box showing the tag format; an example value, not a default" })}
                   spellCheck={false}
                 />
@@ -334,6 +342,13 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
       </div>
     </div>
   );
+}
+
+function parseTailscaleTags(text: string): string[] {
+  return text
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
 
 function FrpPortMappingEditor({

@@ -25,6 +25,14 @@ import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { addressConflictTarget, conditionMessageText } from "@/lib/i18n/conditionMessage";
 
+// One CIDR per line; commas also separate entries, as the hint describes.
+function parseSourceRanges(text: string): string[] {
+  return text
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 const EXPOSE_LABELS = defineMessages({
   clusterIp: { id: "web.routes.tabs.settings.networking.expose_cluster_ip", defaultMessage: "ClusterIP (in-cluster only)", description: "Networking: Expose option label for ClusterIP, a service reachable only inside the cluster" },
   nodePort: { id: "web.routes.tabs.settings.networking.expose_node_port", defaultMessage: "NodePort", description: "Networking: Expose option label for NodePort (Kubernetes service type name)" },
@@ -60,6 +68,18 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
   const resourceTarget = useResourceTarget({ name: draft.metadata.name, namespace: draft.metadata.namespace });
   const net = draft.spec.networking ?? {};
   const dnsPublish = net.dns?.publish !== false;
+
+  // Keep the raw text while typing: a newline or comma must not be dropped
+  // just because the parsed list has no empty entry to show for it.
+  const storedRanges = net.sourceRanges ?? [];
+  const storedRangesJoined = storedRanges.join("\n");
+  const [rangeDraft, setRangeDraft] = useState({ from: storedRangesJoined, text: storedRangesJoined });
+  if (rangeDraft.from !== storedRangesJoined) {
+    setRangeDraft({
+      from: storedRangesJoined,
+      text: parseSourceRanges(rangeDraft.text).join() === storedRanges.join() ? rangeDraft.text : storedRangesJoined,
+    });
+  }
 
   const setNet = (next: GameServerNetworking) => {
     const cleaned: GameServerNetworking = {};
@@ -205,16 +225,12 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
           <textarea
             className="block w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-sm"
             rows={3}
-            value={(net.sourceRanges ?? []).join("\n")}
-            onChange={(e) =>
-              setNet({
-                ...net,
-                sourceRanges: e.target.value
-                  .split(/[\n,]/)
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              })
-            }
+            value={rangeDraft.text}
+            onChange={(e) => {
+              const text = e.target.value;
+              setRangeDraft({ from: storedRangesJoined, text });
+              setNet({ ...net, sourceRanges: parseSourceRanges(text) });
+            }}
             placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.networking.allow_list_placeholder", defaultMessage: "203.0.113.0/24\n10.0.0.0/8", description: "Networking: example CIDR ranges, one per line, shown as the LoadBalancer IP allow-list placeholder" })}
             aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.networking.loadbalancer_ip_allow_list", defaultMessage: "LoadBalancer IP allow-list", description: "Networking: field label for the LoadBalancer IP allow-list, shown only when Expose is LoadBalancer; the accessible name of its text box is the same" })}
           />

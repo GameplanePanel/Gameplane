@@ -31,6 +31,20 @@ func newHangar(client *http.Client, userAgent string) *Hangar {
 // platforms — Paper first since these are Minecraft servers.
 var hangarPlatforms = []string{"PAPER", "WATERFALL", "VELOCITY"}
 
+// hangarLoaders returns the server loaders that run a version built for plat,
+// so a Paper plugin is not offered on a Forge server.
+func hangarLoaders(plat string) []string {
+	switch plat {
+	case "PAPER":
+		return []string{"paper", "purpur", "folia"}
+	case "WATERFALL":
+		return []string{"waterfall"}
+	case "VELOCITY":
+		return []string{"velocity"}
+	}
+	return nil
+}
+
 func hangarSort(sort string) string {
 	switch sort {
 	case "newest":
@@ -151,6 +165,7 @@ func (h *Hangar) Versions(ctx context.Context, projectID string, _ Filter) ([]Ve
 			Name:          v.Name,
 			VersionNumber: v.Name,
 			GameVersions:  v.PlatformDependencies[plat],
+			Loaders:       hangarLoaders(plat),
 			Files: []File{{
 				Filename:    filename,
 				DownloadURL: downloadURL,

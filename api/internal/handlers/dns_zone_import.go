@@ -142,12 +142,16 @@ func parseZoneFile(text, zone string, defaultTTL int64) zoneFileParse {
 		res.rejected = append(res.rejected, dnsImportRejected{Line: e.line, Text: zoneFileText(e.text, 200), Reason: reason})
 	}
 	for _, e := range splitZoneEntries(text) {
-		if e.open {
-			reject(e, "unbalanced parentheses")
-			continue
-		}
-		if e.bad != "" {
-			reject(e, e.bad)
+		if e.open || e.bad != "" {
+			reason := e.bad
+			if e.open {
+				reason = "unbalanced parentheses"
+			}
+			// The rejected line's owner is unknown, so its indented followers must not inherit an older one.
+			if len(e.tokens) == 0 || !e.leadingSpace && !strings.HasPrefix(e.tokens[0], "$") {
+				lastOwner = ""
+			}
+			reject(e, reason)
 			continue
 		}
 		toks := e.tokens
