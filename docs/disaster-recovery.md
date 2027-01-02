@@ -33,6 +33,7 @@ failed cluster is not a backup.
 1. **The Helm values file.** Keep the complete file you install with under
    version control and upgrade with `-f`. Record the chart version next to it.
    The chart, images, CRDs and database schema of one release belong together.
+   Keep the values file of each [add-on](addons.md) you installed too.
 2. **A panel database backup, on a schedule.** See
    [Back up the panel database](#back-up-the-panel-database) below.
    Keep a matching authorization inventory separately. Retain the original
@@ -121,7 +122,7 @@ old name or numeric account ID into an unreviewed assignment.
    [DNS record managers](dns.md).** Every record Gameplane creates at a provider
    is marked with an identity of the cluster. By default that is the UID of the
    `kube-system` namespace, which a new cluster does not have. Read the identity
-   in use, and set it as `dns.clusterID` in your values file:
+   in use, and set it as `clusterID` in your `gameplane-dns` values file:
 
    ```sh
    kubectl -n gameplane-system get configmap gameplane-dns-identity \
@@ -558,7 +559,9 @@ helm install gameplane "${CHART:?set the recorded chart path}" \
 
 The chart creates the games namespace itself, so do not create
 `gameplane-games` by hand first. After the install, bring back the Secrets that
-live there and the credentials entered in the dashboard. First run the
+live there and the credentials entered in the dashboard. Also install each
+[add-on](addons.md) you used, at the same version and with its saved values.
+First run the
 [maintenance checks](#stop-the-api-and-verify-maintenance) and verify the
 export against the inventory of current credentials and revocations.
 
@@ -567,20 +570,23 @@ export against the inventory of current credentials and revocations.
 kubectl apply -f gameplane-secrets.json
 ```
 
-If the cluster published DNS records, `dns.clusterID` in the values file must
-hold the old identity **before** this install. With another identity Gameplane
+If the cluster published DNS records, `clusterID` in the `gameplane-dns` values
+file must hold the old identity **before** you install that add-on. With another identity Gameplane
 leaves the existing records alone and cannot update them. If you did not save
 it, read it at the DNS provider: it is the `cluster=` value of a
-`_gameplane-owner.<hostname>` TXT record. The chart creates the DNS namespaces,
-so bring their Secrets back after the install:
+`_gameplane-owner.<hostname>` TXT record. The add-on creates the DNS namespaces,
+so bring their Secrets back after you install it. It creates a provider's
+namespace only while that provider's manager is enabled. If the file also holds
+Secrets of a provider you had turned off, create that namespace first with
+`kubectl create namespace <release namespace>-credentials-dns-<provider>`:
 
 ```sh
 kubectl apply -f gameplane-dns-secrets.json
 ```
 
-If the release was already installed with another identity, set `dns.clusterID`
-to the old one, delete the ConfigMap `gameplane-dns-identity`, and run the
-install again.
+If the add-on was already installed with another identity, set `clusterID`
+to the old one, delete the ConfigMap `gameplane-dns-identity`, and upgrade the
+add-on.
 
 Do not upgrade during a recovery. Restore first, verify, and upgrade later as
 a separate change.

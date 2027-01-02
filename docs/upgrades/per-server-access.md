@@ -248,7 +248,7 @@ When automating a scope-role or binding change, confirm with the same account an
 
 **Re-enroll each remote SFTP endpoint before reopening.** Only the local chart-seeded token is rebound automatically. Existing remote tokens and endpoint records lack a registration UID. Upgrading the daemon alone leaves those credentials unusable.
 
-1. Verify the current registration UID. In **Clusters**, open that cluster's SFTP drawer and select **Create service token**. Keep the one-time value private.
+1. Verify the current registration UID. In **Clusters**, open that cluster's SFTP drawer and select **Create token**. Keep the one-time value private.
 2. Replace the `token` key in the Secret that `serviceTokenSecret` of the remote cluster's `gameplane-sftp` add-on names. Roll out the UID-aware daemon with the updated Secret and verify its HTTPS connection to the central API.
 3. Save the endpoint address and independently verified SSH host key fingerprint again. Verify an SFTP login and the expected server list using a scoped account, then retire superseded credentials. Keep offline endpoints closed until they pass these checks. [Remote SFTP setup](../sftp.md#remote-clusters)
 

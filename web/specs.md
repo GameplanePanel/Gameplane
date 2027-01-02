@@ -64,9 +64,10 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 
 ## Unified cluster views
 
-The [unified dashboard](../docs/unified-dashboard.md) combines authorized
-resources across clusters. [Cluster administration](../docs/multicluster-ui.md)
-retains a separate inventory selection. `design.fig` and the
+The dashboard, Servers, Backups and Search combine authorized
+resources across clusters; the behaviour is in
+[Cluster administration](../docs/multicluster-ui.md#servers-backups-and-search-across-clusters).
+The node inventory keeps a separate selection. `design.fig` and the
 [design exports](../assets/design-export/MANIFEST.md) define the visual surface.
 
 - Dashboard, Servers, Backups and global Search consume `/fleet/*` envelopes. Exact cluster/namespace filters request narrower backend results so they can recover resources omitted by the combined result limit. Authorized scope metadata keeps filter options available for empty or unavailable clusters. Fleet lists and search results clear on the first access denial. A throttled read gets one retry after `Retry-After`. The six fleet endpoints share an account budget, so the dashboard spaces concurrent retries at least one second apart. Cancelling a query releases its place. When a backup or destination read is tied to a UID, a missing or changed target also clears its details and actions immediately. Temporary service failures still use the backup retry policy.
@@ -265,7 +266,7 @@ The action dialogs in `web/src/components/server/` use the current server target
 - The role, member and Block pickers distinguish published commands by template, action ID and definition. Choosing one command in a Block sends its exact selector. A missing selector would block every command. Keep **Reapprove permission** available after rollback because restoring the old definition does not clear a server's suspension.
 - **ServerActionsCard** uses the current server decision for each [quick action](../docs/module-authoring.md#actions) and checks its transport. The API marks full console shortcuts with `consoleShortcut: true` on the authorized action. Treat it as a display hint. The API decides access again at dispatch. Delegated moderation still needs the current player capability. Console shortcuts can return raw RCON details or a short PTY excerpt including concurrent lines. Delayed output stays on **Console**. A send acknowledgement alone does not confirm the game applied the change.
   - A `currentFrom` parameter can use a live metric until the user edits it. The confirmation dialog takes its accessible name from the action heading. Escape cancels before submission. While a command is running, keep the confirmation open and disable dismissal, matching the disabled Cancel button. Permission or target changes still invalidate the selection.
-- **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
+- **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card (line 2)
 - **EventList.tsx** renders the Kubernetes events panel on Overview.
 - **PortOverridesEditor.tsx** (82 lines) — Port configuration helper used by Create Server and Settings > Networking; HeroUI Input/Button (line 1)
 - **ConfigFields.tsx** — `ConfigFieldInput`/`ConfigFields`: schema-driven config field renderer shared by the Create wizard (variant `wizard`, stacked) and Settings > Game configuration (variant `settings`: label-left rows, required marker, write-only passwords with Remove/Undo via `removing`/`onRemove`/`onUndo`, file note, inline errors); native selects for enum and bool, text input with numeric keyboard for int
@@ -275,6 +276,7 @@ The action dialogs in `web/src/components/server/` use the current server target
 The Files tab uploads through `routes/tabs/UploadTray.tsx` (the tray) and `uploadQueue.ts` (statuses and error mapping). `Files.uploadStream` sends each file as one raw `PUT /servers/{name}/files/stream` with `XMLHttpRequest`, because `fetch` cannot report upload progress.
 
 - Files upload one at a time into the folder that was open when they were picked. The Upload button is disabled while an upload runs, without control access, and while the files pod is starting.
+- When an upload replaces a file that is open with no unsaved changes, the editor reads it again, so the old text cannot be saved over the upload.
 - The tray sits at the bottom right. Each row shows Waiting, bytes sent with a percentage, Done, Cancelled, or "Failed at N%" with the reason: connection lost, larger than the upload limit (413, with the limit when the API names it), not enough free space (507), or the API's own message.
 - **Cancel** stops one file and **Cancel all** stops the batch. The server removes the part written so far and the old file stays, unless the upload had already finished on the server; the row then still shows Cancelled although the file was replaced. **Retry** sends a failed file again from the start.
 - When the batch ends, finished and cancelled rows go and failed rows stay. Leaving the tab cancels a running upload.
@@ -382,6 +384,7 @@ Every component comes straight from `@heroui/react`; see each file's import.
 
 **Template**
 - Select a permitted cluster and namespace and one of the templates available for creation there. A `templates:use` selection can expose a restricted schema without granting catalog access.
+- When the selected location (or the one named in the address) has no usable game template, and the placements list is complete, the page shows a **No game templates** notice that points to the Modules page.
 
 **Version (only for templates that offer versions)**
 - Version picker (ListBox or Radio group) showing released/beta/unstable versions per template
@@ -420,6 +423,7 @@ Every component comes straight from `@heroui/react`; see each file's import.
 **ModuleCard.tsx (reusable card):**
 - Game icon (ui/GameIcon); module name, description
 - Version badge (current, latest available)
+- A failed installation shows the API's `lastError` when it sends one, otherwise a message chosen by the operator's Ready-condition reason (`failureReasons`), with a generic fallback
 - Install button (if not installed) → opens InstallDialog
 - Manage button (if installed) → opens version picker or uninstall confirmation
 - Verify badge (`lib/verify.ts` `verifyForEntry`/`VerifyBadge`): a solid "verified" chip only when an installed entry's `CatalogEntry.verifiedDigest` is set — i.e. the operator actually ran cosign verification for that install (`Module.status.verifiedDigest`/`status.verifyPolicy`). A source's current `spec.verify` policy alone never sets this; it only supplies the outline "policy" chip's mode, so a policy added after install shows as declared-but-unchecked, not "verified". Mixed or absent policy across candidate sources suppresses the badge entirely.
@@ -440,7 +444,7 @@ The fleet page shows Backups, Schedules and Restores. A destination viewer can a
 
 **Tab 1 — Backups Index:**
 - Table of Backup CRs (name, server, phase, size, completed date)
-- `BackupFilters`: search box, server picker, phase filter (no date-range filter)
+- `BackupFilters`: search box, and a popover with cluster, server and phase filters (no date-range filter). Choices are staged until Apply; changing the cluster clears a server of another cluster. Schedules has no phase filter
 - Open the detail drawer from the selected row. Restore is available only for an eligible source and target. The fleet list carries the source’s current download and restore decisions. The dashboard indexes restore choices by cluster and namespace on every inventory refresh. Within that location it omits a server when its name or UID is missing, duplicated or inconsistent with its metadata. A CSI source must still match the UID on the backup. A replacement server can be selected as a new Restic target only after a fresh review.
 
 **Tab 2 — Schedules:**
@@ -533,6 +537,7 @@ src/
     modules/                # Module catalog, install flow, upload preview
     access/                 # Spec 039 roles, assignments, blocks and access reviews
     clusters/ nodes/        # Cluster configuration, security, backup destinations, node inventory
+    addons/                 # Add-ons section: list, run dialog, install forms
     dns/ sftp/ themes/      # DNS zones and records, SFTP access, theme catalog and sources
     settings/ demo/         # Language pickers; website demo banner
     AppLayout.tsx           # Main nav shell, user menu, breadcrumbs, fleet search
@@ -791,8 +796,7 @@ The Authentication section persists its draft with `PUT /admin/config/auth`. Res
     - Show 50 rows at a time. Use the extra row to enable **Older** and pass the last displayed ID as `before`. **Newer** retraces pages. **Refresh** starts with the latest page. Switching scopes cancels the outstanding request and drops the cursor history. Recheck the account every 10 seconds and the selected page every 30 seconds. Removing the selected grant clears the view until the user chooses another scope.
 
 11. **AdminLogs** (`/admin/logs`) → `AdminLogsPage` (gated by `*` wildcard permission)
-    - API and system pod logs (tail, download)
-    - Diagnostic endpoint for cluster issues
+    - API and operator pod logs (tail, follow, download), read from `GET /admin/system-logs/{api|operator}`
 
 12. **Backups** (`/backups`) → `BackupsPage`
     - Backups, Schedules and Restores use authorized fleet lists. Show each resource’s cluster and namespace. A list can be partial when a location is unavailable.
@@ -985,7 +989,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Captures** — `lib/api.ts` wraps dedicated server and node enable/disable operations and capture start, stop, list, status, download and deletion. Check each projected capability on the actual backend. Downloads go through `GET /servers/{name}:capture-file?id=…`. Follow the sidecar’s cleanup result when deleting a local capture.
 
-- **Themes**, **ThemeSources** and **SecuritySettings** — theme marketplace and root-override calls. `lib/api.ts` also holds the config, telemetry, share, MCP token, SFTP, DNS and backup upload and download calls.
+- **Themes**, **ThemeSources** and **SecuritySettings** — theme marketplace and root-override calls. `lib/api.ts` also holds the add-on, config, telemetry, share, MCP token, SFTP, DNS and backup upload and download calls.
 
 **Helpers:** `withNS(path, ns?)` appends `?namespace=<ns>` when provided; `withCluster(path, clusterId)` uses an explicit cluster, defaulting to local. `createRequestClient` binds requests to a cluster and namespace; `createResourceClient` adds the target resource identity.
 
@@ -1090,6 +1094,7 @@ openEventStream(opts: EventStreamOptions)
 
 - **Admin settings > Add-ons** (`?section=addons` deep link): `AddonList` reads `GET /admin/addons` every 30 seconds while it is open and lists the seven add-ons with their version and state: installed, not installed, needs upgrade, newer than the panel, unreadable. A missing add-on shows its `helm install` command and one that is behind its `helm upgrade` command, each with a copy button; when the browser refuses the clipboard, a line asks to copy by hand. While the main chart runs the installer, the main admin also gets Install and Upgrade: `AddonRunDialog` asks the add-on's short form (`forms.ts`, the same keys as `addon/form.go`) or a confirmation and posts to `/admin/addons/{name}/runs`; the row then shows the run, who started it, and Helm's reason with Try again when it failed. The list refreshes every 3 seconds while something runs. Everyone else keeps the commands. A failed refresh keeps the list that is shown. The nav entry and the request need `*`, like DNS zones.
 - The DNS zones card links here when the DNS add-on is not installed, and the SFTP page names the section.
+- An add-on that Argo CD, Flux or another tool manages shows who to change it with, with no command or button.
 
 ## DNS zones and server DNS records (spec 046)
 

@@ -41,7 +41,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Component | `specs.md` location | Primary Responsibilities |
 | --- | --- | --- |
 | **i18n** | `i18n/specs.md` | Shared language packs (`go:embed`), the ICU MessageFormat subset, the pack validator and the `i18n-check` CI tool. Imported by the API, the operator and `gp-module`. |
-| **gp-module** | `gp-module/specs.md` | Module authoring CLI: scaffold, offline validate, dry-run preview and OCI package. Its `pkg/` packages are imported by the API and `test/e2e`. |
+| **gp-module** | `gp-module/specs.md` | Module authoring CLI: scaffold, offline validate, dry-run preview and OCI package. Its `pkg/` packages are imported by the API, the operator, the agent and `test/e2e`. |
 
 ## Frontend & Other
 

@@ -2,6 +2,7 @@
 
 The HTTP API has versions from Gameplane 0.7.0 on. The API of that release is v1.
 A client written for v1 keeps working after an upgrade.
+The `/api/v1/...` addresses exist from Gameplane 0.7.1.
 
 ## Addresses
 

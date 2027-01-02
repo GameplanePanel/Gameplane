@@ -88,7 +88,8 @@ at the bottom. The same events are on the server's **Events** tab.
 | `FailedScheduling`, node selector or taint | A game worker policy is set and no labeled, tainted worker matches. See [management workers](production-placement.md#management-workers). |
 | `PVCProvisioningFailed`, or the PVC stays Pending | The StorageClass does not exist or cannot provision. `kubectl -n gameplane-games get pvc` and check `operator.gameDataStorage.storageClassName`. |
 | `exceeded quota` on the StatefulSet | The namespace quota is used up. See [tenant namespace quotas](production-placement.md#tenant-namespace-quotas). |
-| No Pod at all, and the server's `SecurityAllowed` condition is False | The template is refused under Restricted pod security (Hostport exposure, a root override that is not allowed, or, with `podSecurity.enforceRestricted=true`, no numeric user). See [pod security](security.md#pod-security) and [server security overrides](security.md#server-security-overrides). |
+| No Pod at all, phase `Failed`, and a message that starts with "restricted workload" | Restricted pod security refuses the server: it asks for Hostport exposure, its user or `fsGroup` is `0`, or, with `podSecurity.enforceRestricted=true`, it sets no numeric user. See [pod security](security.md#pod-security). |
+| No Pod at all, and the server's `SecurityAllowed` condition is False | The server has a saved root override and the cluster does not allow root overrides. See [server security overrides](security.md#server-security-overrides). |
 | No Pod at all, `PortAllocation` condition is False | The port pool has no free port. See [port pools](networking.md#port-pools). |
 
 ## Server stays Starting
@@ -201,6 +202,7 @@ Who may run which operation at the same time is described in
 
 | What you see | Cause and fix |
 | --- | --- |
+| "ships optional features as separate add-on charts", or a stop at `gameplane-addon-migration-check` | Nothing has changed. See [upgrade to the split charts](upgrades/split-charts.md#if-something-goes-wrong). |
 | A message about the per-server access reset, a fenced API, or `api.accessMaintenance` | The first upgrade from 0.6.x, and offline renders, need extra steps. Follow [Upgrade to per-server access](upgrades/per-server-access.md). |
 | A nil or missing value error | `--reuse-values` skips defaults of new keys. Run again with `--reset-then-reuse-values`, or pass your values file with `-f`. See [upgrading](install.md#upgrading). |
 | A message that starts with "First upgrade at api.replicas=1" or "Wait for the HA-capable PostgreSQL singleton rollout" | PostgreSQL high availability is enabled in two steps. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). |

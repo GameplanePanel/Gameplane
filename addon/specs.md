@@ -1,6 +1,6 @@
 # addon — Specification
 
-**Status:** pre-v1 (v0.6.5)  
+**Status:** pre-v1 (v0.7.1)  
 **Module / package:** `github.com/GameplanePanel/gameplane/addon`  
 **Dependencies:** stdlib only (Go 1.27+)
 
@@ -9,13 +9,13 @@
 Shared contract of the add-on presence records (spec 058). Each add-on chart (`gameplane-dns`, `gameplane-sftp`, `gameplane-mcp-server`, `gameplane-audit-syslog-bridge`, `gameplane-telemetry-receiver`, `gameplane-monitoring`, `gameplane-node-diagnostics`) renders one ConfigMap `gameplane-addon-<name>` in the control-plane namespace. The main chart mounts those ConfigMaps as optional volumes into the parts that need them, and this module reads them. Used by:
 - **API** (`api/cmd/main.go`, `api/internal/handlers/addons.go`): follows all seven; `GET /api/v1/admin/addons` lists them.
 - **Add-on installer** (`operator/internal/addoninstall`): decodes requests and reports runs.
-- **Operator** (`operator/internal/controller/addons.go`): follows `dns` and `node-diagnostics`.
+- **Operator** (`operator/internal/controller/addons.go`): follows `dns`, `sftp` (only for the name of its host key Secret) and `node-diagnostics`.
 
 ## Responsibilities
 
 1. Name things (`Names`, `Known`, `RecordName`, `ChartName`, `Keys`, `Label`): the seven add-ons, their record and chart names and the data keys of each record.
 2. Decode a record (`Decode`): schema `1` only, a version is required, the add-on's own keys go into a typed part (`SFTPRecord`, `BridgeRecord`, `TelemetryRecord`, `DiagnosticsRecord`).
-3. Compare versions (`State`): `ok`, `behind` or `ahead` by semantic version, pre-releases included; `unreadable` when a side is not a version (two equal strings are always `ok`).
+3. Compare versions (`State`): `ok`, `behind` or `ahead` by semantic version, pre-releases included; `unreadable` when a side is not a version (two equal strings are always `ok`). A reader whose own version is not a release (`dev`, `edge`) takes every readable record as `ok`.
 4. Follow mounted records (`Reader`): reads `<dir>/<name>/<key>` files every 30 seconds, reads a record again until two reads agree (a record can be replaced mid-read), keeps the last known state when a read fails, and tells subscribers when something changed.
 5. Check a run asked for in the panel (`DecodeRequest`, `SettingValues`): the action, and the answers of each add-on's short form, which it turns into Helm values. `RunRequest`, `Run` and `InstallerStatus` are what the API and the installer exchange in two ConfigMaps.
 6. Read the add-ons an upgrade across the split could not install (`ReadMigration`), from the mounted ConfigMap `MigrationConfigMap`.
@@ -35,8 +35,7 @@ addon/
 ├── migration.go    # ReadMigration: failed moves of the upgrade across the split
 ├── run.go          # Action, RunRequest, Run, InstallerStatus, ConfigMap names, DecodeRequest
 ├── reader.go       # Status, Reader (Run, Refresh, Get, Snapshot, Subscribe)
-├── addon_test.go
-└── reader_test.go  # Unit tests (90% coverage gate)
+└── *_test.go       # Unit tests, one file for each source file above (90% coverage gate)
 ```
 
 ## External interface / contracts
@@ -49,4 +48,4 @@ addon/
 
 ## Testing
 
-Unit tests in `addon_test.go` and `reader_test.go`; coverage gate 90 (`.testcoverage.yml`). CI only (repository rule 8).
+Unit tests in the `*_test.go` files beside the code; coverage gate 90 (`.testcoverage.yml`). CI only (repository rule 8).

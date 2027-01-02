@@ -104,9 +104,10 @@ helm upgrade --install gameplane ./charts/gameplane \
 ```
 
 `api.enabled: false` omits the API Deployment, Service, ServiceAccount/RBAC and
-SQLite PVC, plus the dashboard, dashboard ingress, cluster-operations grants,
-API ServiceMonitor and API-only audit/telemetry receivers. The operator, CRDs,
-agent mTLS and operator/agent monitoring remain available. Default installations
+SQLite PVC, plus the dashboard, dashboard ingress and cluster-operations grants.
+The operator, CRDs and agent mTLS remain. Monitoring is the
+[add-on](addons.md) `gameplane-monitoring`. The syslog bridge and telemetry
+receiver add-ons need the API, so they cannot be installed here. Default installations
 retain `api.enabled: true` and `gateway.enabled: false`.
 
 Use this profile for a fresh remote installation. For an existing API/database,
@@ -186,9 +187,9 @@ rules to the registered identity's namespace-scoped Role:
 The API initializes Pending through the status subresource after creating the CR.
 Without its status permission, start can return 403 after the capture was created;
 inspect the capture list before submitting another start request.
-The gateway ServiceAccount keeps its namespace-scoped GameServer,
-NetworkCapture and Service reads; it does not need the inventory grants or write
-access to capture resources.
+The gateway ServiceAccount keeps only its
+[namespace-scoped reads](#prepare-the-remote-cluster); it does not need the
+inventory grants or write access to capture resources.
 
 | API group | Resource or path | Verbs | Purpose |
 |---|---|---|---|

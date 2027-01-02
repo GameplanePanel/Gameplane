@@ -124,7 +124,7 @@ audited_files+=(
     "docs/sftp.md"
     "docs/sizing.md"
     "docs/standalone-panel.md"
-    "docs/unified-dashboard.md"
+    "docs/multicluster-ui.md"
     "docs/upgrades/per-server-access.md"
 )
 

@@ -18,7 +18,7 @@ that release on GitHub, for releases after v0.6.4.
 | Dependency | Required | Tested in CI | Source |
 | --- | --- | --- | --- |
 | Kubernetes | 1.30 or newer, with ValidatingAdmissionPolicy and Pod Security admission | Kind clusters (end-to-end) and Kubernetes 1.36 control-plane binaries (envtest) | `kubeVersion` in `charts/gameplane/Chart.yaml`, `.devcontainer/versions.toml` |
-| Pod Security admission level | Restricted, pinned to the policy version `v1.34` by default | The pinned version | `podSecurity.version` |
+| Pod Security admission level | `baseline` on game namespaces with the default `podSecurity.enforceRestricted: auto`, `restricted` with `true`; pinned to the policy version `v1.34` by default | The pinned version | `podSecurity.version` |
 | Helm | 3.13 or newer | The Helm version pinned for CI and the dev containers | [`install.md`](install.md#prerequisites), `.devcontainer/versions.toml` |
 | CPU architecture | amd64 or arm64 | Both. Every release image is a two-platform index. | Release workflow |
 | Storage | A default StorageClass with ReadWriteOnce volumes | Kind's local-path provisioner | [`install.md`](install.md#prerequisites) |
@@ -52,6 +52,7 @@ schema carry the same version, and the chart's `appVersion` pins the images.
 | --- | --- |
 | Chart, operator, API, web and agent of the same release | Yes. This is the only combination CI runs. |
 | A GameTemplate that pins an older agent image | Features requiring newer agent routes stay unavailable until the pin is updated and the game Pod rolls out. Check [scoped commands, status, files and content](upgrades/per-server-access.md#before-the-window). |
+| Add-on charts and the main chart | The same version. An add-on of another minor version is refused. See [add-ons](addons.md#install-one). |
 | Central panel and remote operators, gateways and agents | Keep them on the same release: upgrade the remote operators, gateways and agents to the version of the panel. See [standalone upgrades](standalone-panel.md#upgrading). |
 | CRDs older than the operator | Not supported. The chart's pre-upgrade hook applies the CRDs. If you manage CRDs yourself, apply them before the operator starts. See [Helm CRD caveat](install.md#helm-crd-caveat). |
 | Database schema newer than the API (a downgrade) | Unsupported. The API checks `schema_migrations` for unknown migrations. The emergency `--allow-newer-schema` flag (`GAMEPLANE_ALLOW_NEWER_SCHEMA=true`) only relaxes that check. It cannot give an older binary the new access rules. See [API database migrations](../api/internal/db/migrations/README.md#newer-schemas-downgrades). |
@@ -74,9 +75,10 @@ Helm upgrade cannot activate an older installation.
 | Path | Status |
 | --- | --- |
 | SQLite from v0.3.0 | CI exercises a populated database and a running server on amd64. |
-| SQLite from v0.6.2 or v0.6.5 | CI exercises both starting versions on arm64, including the running server and its volume. |
+| SQLite from v0.6.2 or v0.7.0 | CI exercises both starting versions on arm64, including the running server and its volume. |
+| SQLite from v0.7.0 with optional features on | CI exercises the move to [add-on charts](upgrades/split-charts.md) on amd64. |
 | SQLite from v0.2.0-beta.3, the first public release | Supported [with stops at v0.6.5](upgrades/per-server-access.md#releases-older-than-v020-beta7) and v0.7.0. CI exercises every step on amd64. |
-| External PostgreSQL from v0.6.2 or v0.6.5 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
+| External PostgreSQL from v0.6.2 or v0.7.0 | CI exercises both populated installations on amd64 and verifies the external database connection survives. |
 | Previous release to signed release artifacts | The release workflow qualifies the published chart and images on amd64 with SQLite. |
 | Downgrade or `helm rollback` across a schema change | Unsupported. Never use `--allow-newer-schema` to run a pre-cutover API on an activated database. Follow [recovery under a fence](upgrades/per-server-access.md#restore-under-a-fence). |
 

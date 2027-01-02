@@ -368,7 +368,7 @@ Both defend against untrusted length prefixes: they bound the decoder loop to 5 
 
 4. **Disconnect messages bounce the client cleanly.** `classifier.BuildDisconnect(reason)` returns protocol-native rejection messages; the client receives them, displays the reason, and closes the connection. Each Classifier implementation (MinecraftClassifier, TerrariaClassifier) provides this method to build disconnect packets.
 
-5. **Unknown classification doesn't assume anything.** If `classifier.Classify()` returns a result with Kind == Unknown, the sentinel closes without waking or replying. The client is left to time out naturally.
+5. **Unknown classification doesn't assume anything.** If `classifier.Classify()` returns a result with Kind == Unknown, the sentinel closes without waking or replying, so the client sees the connection close.
 
 6. **ClassificationResult is always non-nil on success.** Even when Kind == Unknown, `classifier.Classify()` returns a non-nil result (with Consumed bytes for replay). Callers never see a nil result unless an error occurred.
 

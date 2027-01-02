@@ -498,7 +498,7 @@ keys again on their profile.
 ## Troubleshooting
 
 **The connection is refused or times out.** Check that the Service has an
-address (`kubectl -n gameplane get svc gameplane-sftp`), that the port is open
+address (`kubectl -n gameplane-system get svc gameplane-sftp`), that the port is open
 on your firewall or load balancer, and that the `gameplane-sftp` add-on is installed.
 
 **Login fails with the right password.** A password is replaced when

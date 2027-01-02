@@ -19,14 +19,21 @@ info:
     a scraper never needs the mTLS client cert that unlocks the control
     routes described above.
 
-    The same routes are served again below /v1/targets/{uid} (the second
-    server entry). The agent answers there only when uid is the UID of its
+    The same routes, except /healthz, /metrics and the /v1/pods and /v2/pods
+    routes, are served again below /v1/targets/{uid} (the second server
+    entry). The agent answers there only when uid is the UID of its
     GameServer, so a replaced server cannot receive the request.
 
     Each /files/<operation> also exists as /scoped/files/<operation>, with
     the same parameters, bodies and answers. A scoped request carries the
     caller's file policy in the X-Gameplane-File-Policy header, and the
     agent refuses with 403 what that policy does not allow.
+
+    Besides the answers listed per operation, a file route can answer 400
+    (bad or protected path), 403 (not permitted), 404 (no such entry), 409
+    (name or type conflict, or a write that cannot keep the file's group or
+    ACL permissions), 413 (too large), 507 (disk full) or 500. These
+    errors are plain text.
 
     An agent that runs next to a stopped game serves only /healthz, the
     file routes and their scoped copies.

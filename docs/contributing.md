@@ -48,6 +48,8 @@ Gates a first PR trips on:
 
 ## Dev loop
 
+`make dev-up` installs the main chart and the telemetry receiver [add-on](addons.md), so dev reports stay in your cluster. To install more add-ons, pass their names without the `gameplane-` prefix: `make dev-install ADDONS="telemetry-receiver dns"`.
+
 ```sh
 make dev-up      # creates kind cluster, builds images, installs Helm chart
 make web-dev     # starts the Vite dev server with proxy to in-cluster API
@@ -104,7 +106,7 @@ Reopen the container with one of the named profiles (or `full`) and run the targ
 relevant screen, regenerate the export with `hack/design/fig-export.ts` (see
 `assets/design-export/MANIFEST.md`; it renders only the screens that changed, and the
 `design export` workflow commits it on pull requests from branches of this repository), review with the maintainers, *then*
-translate to React. This keeps the 426 designed screens (`assets/design-export/screens.json`) the source of truth and
+translate to React. This keeps the 445 designed screens (`assets/design-export/screens.json`) the source of truth and
 prevents the dashboard from drifting into code-led redesigns.
 
 Backend/operator/API changes do not need a design pass.
@@ -228,10 +230,10 @@ termination is not clean.
 Default timeout budget is ≤30 minutes. Documented exceptions with inline
 justification comments:
 
-- **ci.yaml**: the `e2e-go` jobs use a `job_timeout` matrix value of 60 or 75 minutes, 130 for `bundled-db`.
-  The multicluster, web live, game bot and arm64 upgrade jobs run at 60, `e2e-upgrade` at 85,
-  `e2e-postgres` at 150 and `e2e-capture-overhead` at 45; `api (postgres)` runs at 40. E2E suites on kind clusters are inherently slow; the
-  budgets are measured from prior runs.
+- **ci.yaml**: the `e2e-go` jobs use a `job_timeout` matrix value of 60 to 130 minutes, set per bucket.
+  The web live, game bot and arm64 upgrade jobs run at 60, the multicluster jobs at 70, `e2e-upgrade` at 85,
+  the dev loop job at 90, `e2e-postgres` at 150, the recovery drill and `e2e-capture-overhead` at 45 and
+  `api (postgres)` at 40. E2E suites on kind clusters are inherently slow; the budgets are measured from prior runs.
 - **release.yaml**: the `images` job runs at 45 minutes.
 - **release-report.yaml**: the `report` job runs at 270 minutes, up to 240 of them waiting for the commit's full CI run.
 - **go-component.yaml**: the component `e2e-images` job runs at 45 minutes and its e2e jobs at 60 minutes or their matrix value.
@@ -367,6 +369,7 @@ Per-component:
 
 ```sh
 cd netguard && go test ./...
+cd addon && go test ./...
 cd gameaction && go test ./...
 cd gameproto && go test ./...
 cd gameversion && go test ./...
@@ -667,8 +670,8 @@ PRs receive an automated advisory review from the CodeRabbit GitHub App, configu
 ## Release process
 
 Tags matching `v*` trigger the `release.yaml` workflow, which builds the
-component images, pushes the `gameplane` and `gameplane-crds` Helm charts to
-the OCI registry, and
+component images, pushes the `gameplane`, `gameplane-crds` and seven add-on Helm charts
+to the OCI registry, and
 keyed-cosign-signs all images (component and chart) and official `modules/*`
 bundles by digest, recording all signatures in the public Sigstore Rekor
 transparency log. The jobs run in this order:
@@ -676,7 +679,7 @@ transparency log. The jobs run in this order:
 ```mermaid
 flowchart TD
     T["Tag v* pushed"] --> SZ["chart sizes: refuse a chart too big to install"]
-    SZ --> IM["images: one leg per component (15)"]
+    SZ --> IM["images: one leg per component (16)"]
     SZ --> MO["modules: push and sign official bundles"]
     T --> FC["full-ci: start a full CI run if these files have none"]
     FC -. "waits for the run" .-> R

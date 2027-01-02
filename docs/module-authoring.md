@@ -1325,12 +1325,9 @@ It cannot be combined with `passwordSecretRef`, `passwordEnv` or `passwordFile`
 (the API rejects the combination). Modules that relied on the old implicit
 no-password behaviour for `protocol: nuclearoption` must now set it explicitly.
 
-For games without usable RCON set `protocol: none`. Real cases from the
-official modules:
-
-- the game simply has none (Valheim, Terraria);
-- the image manages its own RCON password in a file the operator can't
-  inject into — use `passwordFile` to read from the data volume.
+For games without usable RCON set `protocol: none`, as the official Valheim
+and Terraria modules do. An image that manages its own RCON password in a file
+still has RCON: keep its protocol and use `passwordFile`.
 
 #### Authorize an external RCON Secret
 

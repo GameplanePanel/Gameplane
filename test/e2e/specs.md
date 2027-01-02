@@ -105,7 +105,7 @@ complete pinned render inputs and source-template preservation for CSI restore.
 - `TestOptionalComponents_S3AuditDelivery` (optional-components bucket, non-parallel, no logins) enables the S3 audit sink against an in-cluster MinIO over https (`fixtures/s3-store.yaml`, fixture CA). It asserts the object key and line format, strictly increasing ids, and that events recorded while the store is down, across an API restart and a lost bucket, all arrive once the bucket exists again. Its audit events are unauthenticated `DELETE /roles/<marker>` requests refused with 401. It disables the sink again on cleanup.
 
 - Boot and tear down (or reuse) a kind cluster, install the working-tree Helm chart, and wait for every component to come up healthy.
-- Exercise the full CRD lifecycle for all 12 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture, DNSZone, DNSRecordSet) against a real API server and operator (DNSZone deletion is not yet asserted; DNSRecordSet removal is).
+- Exercise the full CRD lifecycle for all 12 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture, DNSZone, DNSRecordSet) against a real API server and operator (for DNSZone deletion only the API answer is asserted; DNSRecordSet removal is checked).
 - Drive the REST + WebSocket API as a real HTTP client would: login, session/CSRF handling, RBAC matrix checks, console/PTY/log streaming, file upload/download.
 - Launch real game server containers and either speak their wire protocol directly (the CI `bot-fast` bucket, for example Minecraft Java and Bedrock, Terraria, Factorio, tModLoader and Garry's Mod — narrower than `fastGameSet`'s manual/local default scope; see `test/e2e/internal/specs.md`) or query them, proving a Gameplane-managed server is genuinely playable, not merely "Running" in Kubernetes. The per-game protocol clients and the shared probe harness that does this live one level down, in `test/e2e/internal/` — see `test/e2e/internal/specs.md` for that layer's Path A / Path B contract, protocol clients, and JoinDepth model. This file does not duplicate that; it covers the outer suite that hosts and buckets those probes.
 - Validate multi-cluster dispatch, upgrade-from-previous-release, wake-on-connect, module signing/SSRF rejection, and backup/restore round trips end to end.
@@ -176,7 +176,9 @@ from another address (logged), and the serial kept across a zone manager
 restart. `TestDNS_MinecraftJavaSRVJoin_Joined` publishes a LoadBalancer
 Minecraft Java server on Service port 25599 into the hosted zone, resolves the
 SRV and A records through BIND and completes a protocol login at the resolved
-address. `TestDNS_ProviderCloudflare`, `TestDNS_ProviderOVH` and
+address. `TestDNS_PublishPermission` checks that a server editor cannot give a
+server a name in a connected zone until a role grants `dns:publish` for that
+zone. `TestDNS_ProviderCloudflare`, `TestDNS_ProviderOVH` and
 `TestDNS_ProviderHetzner` skip unless their `DNS_E2E_<PROVIDER>_*` variables are
 set, and read the records back from the zone's authoritative name server.
 
@@ -558,6 +560,10 @@ test/e2e/
 │   ├── fakeoidc/               # Fake OIDC issuer implementation (not part of the probe harness)
 │   ├── probe/, protocol/, <game>/
 ├── run.sh                      # Runs join tests, one bucket or the suite on kind or a named cluster
+├── all.sh                      # Runs every CI suite on one machine (`make test-all`)
+├── hardware.py                 # Runs the long tests that fit the machine (`make test-hardware`)
+├── features.json               # Maps each feature of FEATURES.md to its tests
+├── suite-components.json       # Maps tests to components for the change-based CI selection
 ├── joincoverage.sh, joincoverage_test.sh  # JoinDepth coverage reporting for the bot suite
 └── go.mod, go.sum              # Standalone module; workspace-linked via go.work
 ```
@@ -661,7 +667,7 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **CI's per-bucket jobs** — every bucket except `bot-heavy` runs against a real kind cluster (see the `e2e-*` jobs in `.github/workflows/ci.yaml`); `bot-heavy` is bucketed but never scheduled (see Non-goals).
 - **`postgres-availability`** runs alone in the `e2e postgres` job, after `api-auth`, `api-roles` and `api-rbac` and before `postgres-pitr`, `postgres-upgrade` and `postgres-ha`. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
 - **`upgrade-first-release`** runs `TestUpgrade_FromFirstRelease` on a dedicated amd64 cluster. It fills the published v0.2.0-beta.3, the first public release, and takes the documented way to the working tree: the published v0.6.5, the published v0.7.0 with the fenced access reset, then a plain upgrade that moves the Grafana dashboards to the monitoring add-on. At every stop the server, its volume, the administrator, a second account's role, the audit chain, the agent CA and the CRDs must survive.
-- **`postgres-upgrade`** runs `TestUpgrade_PostgresFromPreviousRelease` on a dedicated cluster. It fences the published API, takes a custom-format dump, checks the independent audit head, activates the reset twice and verifies a single activation event and the recovery checkpoint. The upgraded API must accept the original session, preserve the primary role and settings, and show the retired namespace grant in the review queue.
+- **`postgres-upgrade`** runs `TestUpgrade_PostgresFromPreviousRelease` on a dedicated cluster, once from v0.6.2 and once from the previous release. It fences the published API, takes a custom-format dump, checks the independent audit head, activates the reset twice and verifies a single activation event and the recovery checkpoint. The upgraded API must accept the original session, preserve the primary role and settings, and show the retired namespace grant in the review queue.
 - **Direct downloads** in `TestAPI_ModManifestInstallUpgrade` use the public README pinned by `modDownloadURL`. The agent's public-address policy remains active. Check the complete SHA-256 against the Git blob when changing that revision. The test must reject forged registry metadata before any file appears, accept an unmanaged install, refuse a duplicate with 409 and return the original bytes without catalog metadata. `TestGameServer_TModLoader_Mods` shares this check in the separate `bot-heavy` bucket. On a 502, look for the agent failure category in the test output. The test reads a bounded tail of the agent log and prints only a recognized category. It never repeats the failed install.
 - **`joincoverage.sh`/`joincoverage_test.sh`** — reports which games/protocols the bot suite actually reaches JoinDepth on, cross-referenced with `internal/specs.md`'s JoinDepth model.
 
@@ -672,5 +678,5 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`.golangci.yml`** — the G204 (`env.go`) and G402 (`internal/satisfactory/app.go`) gosec exclusions, and the `--build-tags=e2e` lint invocation.
 - **`CLAUDE.md`** — "e2e test conventions" section (bucket requirement, `t.Parallel()`, shared-state guards, login budget) this file expands on.
 - **`docs/contributing.md`** — human-facing test-tier overview.
-- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`, `make test-join`.
+- **`Makefile`** — `make test-e2e`, `make test-e2e-keep`, `make test-e2e-bucket BUCKET=<name>`, `make test-join`, `make test-all`, `make test-hardware`.
 - **`deploy/kind/`** — cluster bring-up scripts (`cluster.yaml`, `e2e.sh`, `upgrade.sh`) this suite's `TestMain` and the `upgrade` bucket depend on.

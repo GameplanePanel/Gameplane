@@ -18,6 +18,10 @@ contains it.
 - **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental since v0.6.5. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do. <!-- doc-versions: historical -->
 - **Encrypt every internal connection** ([spec 057](../specs/057-encrypt-internal-connections/spec.md)): every connection between two Gameplane parts uses mutual TLS, each part has its own certificate from one certificate authority, and each receiver lets in only the callers it expects. The pull requests are in review, starting with [PR #1455](https://github.com/GameplanePanel/Gameplane/pull/1455).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
+- **Choose the storage of a server** ([spec 052](../specs/052-storage-pool-choice/spec.md)): pick the StorageClass, for example SSD or HDD, from a dropdown when you create a server. In review as [PR #1537](https://github.com/GameplanePanel/Gameplane/pull/1537).
+- **Pickers filled from the cluster** ([spec 053](../specs/053-cluster-pickers/spec.md)): address pools, Secrets and namespaces become dropdowns with the names that exist, and you can still type one. In review as [PR #1539](https://github.com/GameplanePanel/Gameplane/pull/1539).
+- **Safer restore of servers with several volumes** ([spec 048](../specs/048-safe-multivolume-restore/spec.md)): when restoring an uploaded archive fails partway, the server's old data is put back. In review as [PR #1535](https://github.com/GameplanePanel/Gameplane/pull/1535).
+- **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first. The pull requests are in review, starting with [PR #1530](https://github.com/GameplanePanel/Gameplane/pull/1530).
 
 ---
 
@@ -42,12 +46,8 @@ v1 waits for these:
 
 These have a written spec and no code yet. None of them blocks v1.
 
-- **Choose the storage of a server** ([spec 052](../specs/052-storage-pool-choice/spec.md)): pick the StorageClass, for example SSD or HDD, from a dropdown when you create a server.
-- **Pickers filled from the cluster** ([spec 053](../specs/053-cluster-pickers/spec.md)): address pools, Secrets and namespaces become dropdowns with the names that exist, and you can still type one.
 - **Module addons** ([spec 054](../specs/054-module-addons/spec.md)): a game module can bring its own screens to each server. Rust comes first, with a rich player list, chat log, timed bans, scheduled commands and a live map; a smaller one for Minecraft Java follows.
-- **Safer restore of servers with several volumes** ([spec 048](../specs/048-safe-multivolume-restore/spec.md)): when restoring an uploaded archive fails partway, the server's old data is put back.
 - **Import Pterodactyl eggs** ([spec 056](../specs/056-egg-import/spec.md)): a panel admin gives Gameplane a Pterodactyl or Pelican egg and gets a normal game template, with the install step, config-line changes and stop methods eggs rely on.
-- **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first.
 - **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today.
 - **Interactive guides on the website** ([spec 060](../specs/060-interactive-guides/spec.md)): click through common tasks on a practice dashboard inside the docs.
 - **Passkeys and two-factor sign-in** ([spec 061](../specs/061-passkey-2fa-sign-in/spec.md)): people whose account lives in the panel can add a second step to their password, or sign in with a passkey.
@@ -343,7 +343,7 @@ one. Note the caveat's own docs were stale and are corrected: the chart's
 while, but [`install.md`](install.md#helm-crd-caveat) still told users to run
 `kubectl apply` by hand.
 
-The amd64 job starts from v0.3.0, the arm64 jobs from v0.6.2 and v0.6.5. Not <!-- doc-versions: historical -->
+The amd64 job starts from v0.3.0, the arm64 jobs from v0.6.2 and v0.7.0. Not <!-- doc-versions: historical -->
 yet covered: any other jump over several releases. PostgreSQL [experimental] has
 its own upgrade test, the `postgres-upgrade` bucket.
 
@@ -459,7 +459,7 @@ opt-out), and a weekly workflow refreshes the pins. Authoring rules live in
 #### Multi-cluster: dashboard cluster selector (PR #107) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
 
 The initial dashboard selector routed requests to one cluster at a time. The
-[unified dashboard](unified-dashboard.md) now combines authorized resources with
+[unified dashboard](multicluster-ui.md#servers-backups-and-search-across-clusters) now combines authorized resources with
 optional location filters; selection remains in node inventory administration.
 Server operations retain their own cluster and namespace. Pod logs and PTY
 WebSockets use that cluster's Kubernetes API.

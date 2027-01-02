@@ -109,8 +109,8 @@ managers and leaves your zones, credentials and published records in place.
 Zones are managed from **Admin Settings → DNS zones** and need the administrator
 role on the cluster. The add-on gives the native in-cluster API the access it
 needs to create zones and credential Secrets.
-On a cluster installed with `api.enabled=false`, set `dns.panelSubjects` so the
-central panel can manage zones there, see
+On a cluster installed with `api.enabled=false`, set `panelSubjects` of the
+`gameplane-dns` add-on so the central panel can manage zones there, see
 [remote DNS zones](gateway-install.md#remote-dns-zones).
 
 ## Connect a zone at a provider
@@ -692,7 +692,9 @@ never returned.
 
 Every zone and record change is written to the audit log with who made it, as
 `dns_zone.*` and `dns_record.*` events. The log never holds credential values.
-Without the DNS CRDs installed, every `/dns` route returns 404.
+Every `/dns` route returns 404 when the DNS CRDs are missing, or when the panel
+has no access to the DNS zones of that cluster. Without the DNS add-on, the panel
+has no such access on its own cluster.
 
 ## Troubleshooting
 
