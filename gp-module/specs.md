@@ -28,6 +28,8 @@
 - Show the resolved security defaults, the ownership policy and the risky settings with their reasons in `preview` output. `internal/preview/security.go` (`buildSecurityPreview`) builds the block; `Result.Security` in `internal/preview/preview.go` carries it and `FormatHuman` prints it. With `fsGroup` set and no policy, the resolved ownership policy is `OnlyWhenWrong` (built-in default); a policy without `fsGroup` is flagged as having no effect.
 
 - Check the template's `spec.customVersion` (spec 050) offline: `validateCustomVersion` in `internal/validator/custom_version.go` runs the shared `gameversion.CheckRule` (anchored, portable pattern; unique loaders; increasing bounds with an open last range) under `custom-version-invalid` (error), requires every custom version image to be pinned by digest (`image-unpinned`, error), and warns under `custom-version-loader-unknown` about a loader that no `spec.versions` entry and no `capabilities.mods.loaders` key names. The shared `VersionEnvironmentAllowed` check rejects a `versionEnv` that also controls a password, provider credential, mod ID list or modpack. The resolver enforces the CRD limits on loader IDs, environment variable names and typed versions.
+- Check that `capabilities.players.query.port` is one of the template's declared UDP ports (`validatePlayerQuery`); the CRD bounds the port's range but can't see `spec.ports`, so a query aimed at a TCP port or an undeclared one is an `ERROR` (rule `template-schema-violation`) rather than a server that silently never reports a count.
+- Check `spec.srv` (`validateSRV`, spec 046): each entry needs an RFC 6335 service name, protocol `tcp` or `udp`, and a named `spec.ports` entry that is advertised and uses the same protocol (TCP when the port declares none); the `service` and `protocol` pair must be unique, at most 8 entries, priority and weight 0 to 65535. These are the checks the operator repeats before it publishes an SRV record, so a bad declaration is an `ERROR` (rule `template-schema-violation`) at authoring time instead of a record that is silently never published.
 
 ## Non-goals / boundaries
 
@@ -99,9 +101,6 @@ gp-module/
 ├── specs.md                      # Architecture and boundaries specification
 └── .testcoverage.yml             # 80% coverage threshold gate
 ```
-
-- Check that `capabilities.players.query.port` is one of the template's declared UDP ports (`validatePlayerQuery`); the CRD bounds the port's range but can't see `spec.ports`, so a query aimed at a TCP port or an undeclared one is an `ERROR` (rule `template-schema-violation`) rather than a server that silently never reports a count.
-- Check `spec.srv` (`validateSRV`, spec 046): each entry needs an RFC 6335 service name, protocol `tcp` or `udp`, and a named `spec.ports` entry that is advertised and uses the same protocol (TCP when the port declares none); the `service` and `protocol` pair must be unique, at most 8 entries, priority and weight 0 to 65535. These are the checks the operator repeats before it publishes an SRV record, so a bad declaration is an `ERROR` (rule `template-schema-violation`) at authoring time instead of a record that is silently never published.
 
 ## Server access declarations
 

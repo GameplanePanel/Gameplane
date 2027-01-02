@@ -177,15 +177,9 @@ Once a source triggers a wake, a cooldown of `window` duration is applied. Addit
 
 Together, these mechanisms prevent an internet-facing UDP port from being weaponized as an infinite-growth amplifier or memory bomb.
 
-### PARTIAL-Depth Semantics
+### End-to-End Coverage
 
-The UDP heuristic is **PARTIAL depth** in e2e testing because it's a heuristic, not a definitive proof of a real join:
-
-- A single packet doesn't wake (correct, defensive).
-- N packets from one source wakes (good signal, but not proof — could be a game bot in the test harness, or a real game client retrying).
-- No actual gameplay or join confirmation is verified; the test only confirms that the heuristic fired and `RequestWake` was called.
-
-To reach **JOINED depth**, the test would need to establish an actual game connection to the woken server and verify that gameplay works end-to-end. Most e2e tests for UDP are **PARTIAL** (heuristic fires, waker called, annotation patched) rather than **JOINED** (actual player login confirmed in-game).
+The heuristic only shows that enough packets arrived from one source, not that a player joined. One e2e test covers the UDP wake with a real client: `TestColdWakeFleet_ConcurrentJoins` (`test/e2e/cold_wake_fleet_e2e_test.go`, run in its own game-bot job) wakes a sleeping `Hostport` Teeworlds server with `wakeProtocol: generic` and joins it. The other wake tests use TCP ports.
 
 ## Shutdown and Listener Failure
 

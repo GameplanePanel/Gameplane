@@ -6,6 +6,8 @@
 
 ## Purpose
 
+The operator is a Kubernetes controller-runtime-based process that reconciles Gameplane Custom Resource Definitions (CRDs) into operational Kubernetes objects. It is the authoritative owner of all state transformations: a user must be able to `kubectl apply` a GameServer and achieve the same outcome as creating it via the dashboard API. The operator drives the full lifecycle of game servers, backups, restores, and module installation through a set of specialized reconcilers watching CRD status.
+
 The release-operator fleet runner in `hack/rollout/canary.py` uses the existing
 OnRequest API to admit one named server at a time. A separate ConfigMap records
 restore provenance, rollback rehearsal, client join and data checks, without
@@ -48,7 +50,7 @@ reconciles copied entries' group-write permission only when needed, so an
 already-correct root-owned file can be reused by the Restricted init UID.
 Existing volumes still need compatible ownership before enabling Restricted.
 
-Restricted Pods never receive the legacy capture ephemeral container.
+Restricted and `image-default` Pods never receive the legacy capture ephemeral container.
 `spec.capture.nodeDiagnostic` additionally requires cluster capture enablement
 and the node diagnostics add-on, whose mounted record names the namespace and
 storage class. The dedicated namespace must explicitly enforce
@@ -86,8 +88,6 @@ two minutes. The capture remains nonterminal and retains its lock while waiting;
 an expired window fails with the stopped-capture message. A stop before worker
 binding still fails immediately.
 
-The operator is a Kubernetes controller-runtime-based process that reconciles Gameplane Custom Resource Definitions (CRDs) into operational Kubernetes objects. It is the authoritative owner of all state transformations: a user must be able to `kubectl apply` a GameServer and achieve the same outcome as creating it via the dashboard API. The operator drives the full lifecycle of game servers, backups, restores, and module installation through a set of specialized reconcilers watching CRD status.
-
 ## Responsibilities
 
 Expected write conflicts, create races and persisted lifecycle transitions
@@ -103,6 +103,18 @@ and every resumed restore pass still verifies the workload fence and live writer
 - Preserve explicit optional numeric performance declarations in template capabilities passed to the agent; CRD validation restricts signal/unit pairs and finite decimal thresholds. Tunnel containers name their existing 8091 listener `relay-metrics` for PodMonitor discovery; health, resources and provider identity policies remain unchanged.
 
 - **Relay health:** frp identities use GameServer UID without changing advertised port names. frp/Playit Deployments use one replica, Recreate, a wrapper startup probe and a provider readiness probe on TCP 8091. `TunnelReady` requires the current observed generation and updated/ready replicas with the new probe; legacy unprobed Pods cannot report success. Playit v1.0.10's cached IPC assignment cannot confirm a relay connection, so it reports unknown/not ready rather than optimistic success. Preserve `TunnelResources` defaults and override removal. See `docs/relay-health.md` for health bounds, migration and the provider limitation.
+
+- Tailscale tags are normalized and syntax-checked before tunnel Deployment creation.
+  Invalid tags remove a previous Deployment and report `TunnelReady=False` with
+  `InvalidTailscaleTags`, naming the configuration field to correct. Correcting
+  the tags permits normal creation again; denied provider authorization never
+  falls back to an untagged identity.
+
+- Playit Pod readiness uses the wrapper's `/healthz` endpoint because the pinned
+  provider cannot confirm a live relay connection. This never promotes
+  `TunnelReady` to True: relay evidence stays Unknown, or AwaitingAddress before
+  assignment. Existing frp Deployments receive `GAMESERVER_UID`, current probes
+  and Recreate strategy automatically on reconciliation after an operator upgrade.
 
 - **GameServer lifecycle:** reconcile GameServer CRs into StatefulSets, Services, PVCs, and pod-injected agent sidecars; manage pod affinity, RCON/console integration, file I/O, and graceful stop sequences.
 - **Module installation:** pull OCI module bundles from remote or local sources, verify signatures (cosign), and materialize GameTemplate CRs; refresh source indexes periodically. Translation files (`locales/<tag>.json`) are carried by every module source (OCI layers, directory, git, HTTP archive, upload, `gp-module package` tarball) and validated against the ids derived from the module (`i18n/modlocale`); valid entries are written to the `<template>-locales` ConfigMap (owned by the GameTemplate, in the module ConfigMap namespace) and problems surface as the GameTemplate `LocalesValid` condition (reasons `Valid`, `InvalidEntries`, `LocalesTooLarge`, `WriteFailed`) and Warning events, never as an install failure. A file over 900 KiB, or a language that would push the bundle's locale files past 4 MiB together (counted in file-name order), is not read but reported by language tag as `LocalesTooLarge`. Events fire only when the problem list changes (fingerprint annotation `gameplane.local/locales-problems`). The ConfigMap is rewritten on each apply, not recreated if deleted while the Module stays converged. The operator records the digest of a pending publication in `gameplane.local/locales-pending` on the GameTemplate. It merges concurrent use-count updates after checking the original UID, generation, owner, template and locale report. A storage failure schedules a one-minute retry even for a Ready Module. The retry verifies the installed digest before publishing translations and leaves readiness and the template spec unchanged.
@@ -369,18 +381,6 @@ the [cold-wake qualification drill](../docs/wake-qualification.md).
 
 ## Non-goals / boundaries
 
-Tailscale tags are normalized and syntax-checked before tunnel Deployment creation.
-Invalid tags remove a previous Deployment and report `TunnelReady=False` with
-`InvalidTailscaleTags`, naming the configuration field to correct. Correcting
-the tags permits normal creation again; denied provider authorization never
-falls back to an untagged identity.
-
-Playit Pod readiness uses the wrapper's `/healthz` endpoint because the pinned
-provider cannot confirm a live relay connection. This never promotes
-`TunnelReady` to True: relay evidence stays Unknown, or AwaitingAddress before
-assignment. Existing frp Deployments receive `GAMESERVER_UID`, current probes
-and Recreate strategy automatically on reconciliation after an operator upgrade.
-
 The operator **does not** handle:
 - User authentication or authorization (RBAC is Kubernetes role-based, not application-level).
 - REST API, WebSocket, or dashboard concerns (the API server, not the operator, owns the UX layer).
@@ -424,6 +424,7 @@ operator/
 │   │   ├── gameserver_controller.go        Reconciles GameServer → StatefulSet+Service+PVC
 │   │   ├── gameserver_*.go                 Split concerns: config, modcreds, rcon, restart,
 │   │   │                                   wipe, version, stop_attach, node, status, extravolumes
+│   │   ├── addons.go                       Follows the add-on presence records (DNS, SFTP, node diagnostics)
 │   │   ├── gametemplate_controller.go      Maintains template.status.inUseCount
 │   │   ├── backup_controller.go            Drives Backup → restic Job + quiesce orchestration
 │   │   ├── backup_repo_access.go           Repository access for every restic pod: S3/B2/Azure credential env vars from the destination Secret; for sftp: the agent SSH helper (init container, PATH, ssh-privatekey/known_hosts mount)
@@ -624,14 +625,6 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
     - `ActiveCapture *string`: Name of the NetworkCapture currently in Pending or Running phase for this GameServer, if any. Set by NetworkCaptureReconciler when transitioning a capture to Running; cleared when that capture transitions to a terminal phase (Completed, Failed, or Expired). Allows finding the in-progress capture without listing all NetworkCaptures in the namespace.
     - `LastCaptureTime *metav1.Time`: Timestamp of the most recent capture reaching a terminal phase (Completed or Failed) on this GameServer. Updated only on terminal transitions; not updated for Pending/Running/Expired transitions.
     - `SidecarRestarts int32`: Count of restarts observed for the capture ephemeral container. NOTE: Kubernetes does not restart ephemeral containers (RestartPolicy does not apply to them). This field is retained as a stable hook for future implementations and to surface any unexpected restarts via node-level mechanisms; expected to stay 0 in practice.
-  - **Implementation status — Built:**
-    - `captures` emptyDir (1 GiB) pre-provisioned unconditionally on every game pod's StatefulSet template (persistent across pod restarts, immutable per house rule). Volume is mounted only on the capture ephemeral container when capture is enabled; never on the agent or game container.
-    - `<gs>-agent` Service extended with second numeric port "capture" on 9091.
-    - The namespace Roles (chart, `config/rbac/role_namespace.yaml`) grant `pods/ephemeralcontainers` (get, patch, update) and `networkcaptures` (full CRUD) in the managed namespaces.
-    - Sidecar injection as ephemeral container (conditional on spec.capture.enabled + cluster-wide `--capture-enabled` flag). Injection is live and restart-free.
-    - Sidecar lifecycle reconciliation (NetworkCaptureReconciler manages Pending → Running → Completed/Failed → Expired state machine).
-    - TTL-based auto-deletion (NetworkCapture transitions to Expired and is deleted once `status.completionTime + effective TTL` elapses, requeued at the exact remaining TTL rather than a blind poll; US4) — see "Retention / TTL-based expiry" under NetworkCaptureReconciler for the full mechanism, including the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete.
-    - Edge cases and advanced scenarios: concurrency lock, pod-restart/eviction detection, sidecar-crash detection (US5) — see "Edge cases (Phase 7 / US5)" under NetworkCaptureReconciler.
   - **Dashboard:** starting, stopping and browsing captures is in the web app (`web/src/components/CaptureWidget.tsx`, `web/src/components/CaptureHistory.tsx`, `web/src/routes/tabs/settings/NetworkCapture.tsx`).
 - **Status phases:** `GameServerPhase` declares Pending, Starting, Running, Suspended, Stopping, Stopped, Failed, but `derivePhase` (`gameserver_status.go`) only ever assigns Pending, Starting, Running, Suspended, Stopping, or Failed — `GameServerPhaseStopped` is declared on the type but never written (mirrors `RestorePhaseResuming` above; see F-260). A stopped/suspended server reads as phase Suspended, told apart from an idle sleep by the IdleAsleep condition and status.idle, not by phase.
 - **Address pool & assignment:**
@@ -663,7 +656,7 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
 ### File-only pod (spec 040)
 - **Purpose:** file access to a stopped server without starting the game. `gameserver_files.go` owns it.
 - **Trigger:** the API stamps `gameplane.local/files-requested-at` (RFC 3339) on each file operation. The pod exists only while `replicas == 0`, the stamp is within `--files-idle-timeout` (default 10 minutes), and no backup, restore, wipe or lifecycle owner holds the volumes.
-- **Pod:** `<gs>-files`, owned by the GameServer, labelled `app.kubernetes.io/name=gameplane-files`. Its agent runs with `--files-only` and mounts only `data`, `agent-tls` and the active mod volume. It sets no service-account token and no host ports.
+- **Pod:** `<gs>-files`, owned by the GameServer, labelled `app.kubernetes.io/name=gameplane-files`. Its agent runs with `--files-only` and mounts only `data`, `agent-tls` and the active mod volume. It sets no service-account token and no host ports. A pod whose volumes no longer match the server's current version is replaced.
 - **Service:** `<gs>-agent` selects the file-only pod while it exists and is not terminating, and the game pod otherwise. `PublishNotReadyAddresses` is unchanged.
 - **Start ordering (FR-013c):** `holdStartForFilesPod` deletes the file-only pod before a scale-up and holds replicas at zero while the pod object still exists. The game pod is created only after `<gs>-0` is gone, because the data volume is ReadWriteOnce.
 - **No wake:** file access never writes `spec.suspend`, `idle-wake-requested` or `idle-asleep-since`.
@@ -682,7 +675,7 @@ Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/d
 - **Env rendering:** from the merged env (template, version, config, `spec.env`) the operator removes every env name any provider's `modpacks` block owns (`refEnv`, `versionEnv`, `apiKeyEnv`, each `env[].name`), so a stale `MODRINTH_MODPACK` in `spec.env` can never run a second pack. If `status.modpack.applied` is set it then appends that provider's fixed `env`, `refEnv=project` and, when `version` is set, `versionEnv=version`. While a change is not `Applied` the pod keeps rendering the previous `applied` pack.
 - **State machine:** per `metadata.generation`: `Pending`, then `BackingUp` (only when `backupFirst` and the namespace has a restic backup destination; a `Backup` named `<server>-modpack-<generation>`, with no owner reference, so it survives deleting the server like scheduled backups, labelled `gameplane.local/modpack-change` and tied to the server by `spec.serverRef`; the GameServer reconciler watches such Backups and maps them to `spec.serverRef`), then `Applying` (render new env, StatefulSet rolls), then `Applied`. A failed backup sets `BackupFailed` with `message` and leaves `applied` unchanged; a new spec change starts again.
 - **Concurrent edits.** Status and request cleanup use the resource version that the controller reviewed. A conflict triggers fresh evaluation. A same-name StatefulSet from a previous server cannot satisfy a quiet restart or rollout. A running server needs a fresh zero-player heartbeat for the quiet check.
-- **Removal:** the API deletes `spec.modpack` and sets annotation `gameplane.local/modpack-remove` (JSON `requestId`, `backupFirst`). The operator adds the one-shot init container `modpack-wipe` that empties the active loader's mods mount, guarded by marker file `.gameplane-mods-wiped-<generation>`, then clears `applied`. A removal whose backup fails keeps `applied` and the annotation so the API can accept a retry with a new `requestId`. Only removal wipes the mods folder; installing or switching packs does not (OD-7 B).
+- **Removal:** the API deletes `spec.modpack` and sets annotation `gameplane.local/modpack-remove` (JSON `requestId`, `backupFirst`). The operator adds the one-shot init container `modpack-wipe` that empties the active loader's mods mount, guarded by marker file `.gameplane-mods-wiped-<generation>`, then clears `applied`. It empties only the volume recorded in `status.modpack.wipeVolume`, so a later version or loader change does not empty another mods volume, and cancelling a change on a server without a pack empties nothing. A removal whose backup fails keeps `applied` and the annotation so the API can accept a retry with a new `requestId`. Only removal wipes the mods folder; installing or switching packs does not (OD-7 B).
 - **Reinstall when the mods are gone:** a provider's `modpacks.installMarkers` (up to 4 paths relative to the data mount, each 1 to 128 characters, no absolute path, no `..`) names the files in which the image records a finished install without checking the mods (`.ftb-installed` for itzg FTBA). While a pack of that provider is applied and rendered (not for a removed pack, a server still on its pre-035 env, or a version without a per-loader mods volume), the pod carries the init container `modpack-markers`. On every start it deletes the listed files when the active loader's mods mount is empty; `lost+found` and the `.gameplane-mods-wiped-*` markers do not count as mods. It deletes nothing else on the data volume. The image then installs the pack again, which covers a removal followed by the same pack version and a server version change that mounts a new mods volume. Images that check their installed files themselves (mc-image-helper for Modrinth and CurseForge) leave `installMarkers` unset (spec 035 research R5a).
 - **Legacy and adopted packs:** a server whose `spec.env` holds a `refEnv` value with no `spec.modpack`, or that carries `gameplane.local/modpack-adopted`, keeps the pre-035 env while its pod runs, so upgrading never rolls a pod whatever the order of operator and API sweep. For an adopted server with a known version the operator applies the pin with one restart once `status.agent.playersOnline` is 0, or at once when stopped or asleep (OD-8 B); never with players online. The annotation is removed when the pin is rendered.
 - **Key sharing:** Built (`gameserver_modpack_key.go`). An admin opts in with annotation `gameplane.local/share-with-game-servers: "true"` on the managed Secret `gameplane-modreg-curseforge` in the control-plane credentials namespace; the Secret must also carry label `gameplane.local/mod-registry: "true"` and a non-empty `apiKey`. The operator reads that one Secret through the uncached APIReader using the get-only Role `<release>-operator-modreg-key`, scoped by `resourceNames`. For each server with an applied CurseForge pack it keeps a server-owned copy Secret `<gs>-curseforge-key` (key `apiKey`) in the server's namespace and sets the env named by the template's `capabilities.mods.registry.providers[].modpacks.apiKeyEnv` (for example `CF_API_KEY`) through an optional `secretKeyRef`. The key value never enters the pod template or the config hash. NotFound and Forbidden both mean not shared. Key sharing needs the chart's `<release>-operator-modreg-key` Role; a kustomize install (`operator/config/rbac`) has no such Role, so the read is Forbidden and the key is never shared. The operator re-reads the managed Secret every 60s (requeue). A rotation updates the copy within 60s without a restart. A share toggle or key deletion changes the env, which rolls the pod, so it applies only when the server has a known 0 players online, is stopped or asleep, or a pack change is already rolling it (OD-10 A); until then the copy and env stay as they were (a share-on copy is created early). `status.modpack.keyShared` reports the applied state. The env name is stripped from the merged env like the other pack env names.
@@ -732,11 +725,12 @@ Source: `operator/internal/controller/gameserver_dns.go`. Contract: `specs/046-d
   - Snapshot cleanup on delete (`backup_forget.go`): restic-strategy Backups carry `BackupSnapshotFinalizer` (`gameplane.local/backup-snapshot-finalizer`, added on first reconcile, also for pre-existing non-Failed Backups; not added for volume-snapshot or Failed Backups). `finalizeDelete` runs the unquiesce stage (`BackupFinalizer`) first, then `finalizeSnapshot`: it deletes the Backup's own still-running Job (foreground, awaited), waits while a non-terminal Restore pins the Backup or its snapshot id, then runs Job `<backup>-forget` (`restic unlock || true; restic forget <id> --prune --retry-lock 10m`, backoff 3, deadline 1800s, 50m/128Mi requests and 512Mi memory limit, no PVC; the snapshot id is passed through env `FORGET_SNAPSHOT_ID` and must match `^[0-9a-f]{8,64}$`). Success sets `SnapshotForgotten=True` and a Normal `SnapshotForgotten` event; a Failed Job, a missing/incomplete repo Secret, a terminating namespace, or `maxSnapshotForgetWait` (45m, from annotation `backup.gameplane.local/forget-started-at`) sets `SnapshotForgotten=False` with a Warning `SnapshotForgetAbandoned` event and releases the Backup, leaving the snapshot in the repository. A Backup with no recorded snapshot id is released with `SnapshotForgetSkipped` when it may have written one. Backup Jobs run `restic backup /data --json --retry-lock 10m ...`. RBAC markers on `backup_controller.go` grant `backups` update/patch, `backups/status`, `backups/finalizers` and `jobs` create/update/patch/delete. Tests: `backup_forget_test.go`, `backup_forget_envtest_test.go`, `retention_terminating_test.go`; e2e `TestBackup_DeleteForgetsSnapshot` and the extended `TestBackupSchedule_RetentionTrimsPast`. Spec: `specs/done_020-backup-snapshot-forget/`.
   - Status: report phase (Pending/Running/Succeeded/Failed), error details.
 - **Integrations:** Agent client (quiesce), Kubernetes Pod logs (restic output), VolumeSnapshot API (CSI backups).
+- **Passing read errors.** An API or network error that can clear (timeout, throttling, conflict, unavailable server) while a Backup or Restore checks its source, volumes or layout requeues it (`transientReadError`, `backup_worker.go`). It does not fail the operation.
 
 ### BackupScheduleReconciler
 - **Responsibility:** Cron scheduler + retention enforcement.
 - **Key functions:**
-  - Parse spec.Schedule cron expression; report ScheduleValid condition.
+  - Parse spec.Schedule cron expression; report ScheduleValid condition. A schedule that can never fire (for example 30 February) reports `ScheduleValid=False`/`NeverFires` and creates no Backup.
   - Compute next firing time (a schedule that has never fired counts missed runs from its `metadata.creationTimestamp`, so a new schedule waits for its first real tick); create Backup CR when due. Scheduled Backups carry no ownerReference to the BackupSchedule; instead, they are tracked by the label `gameplane.local/backup-schedule: <schedule-name>` stamped at creation (same namespace). This allows Backups to persist when their BackupSchedule is deleted. Each scheduled Backup also records its provenance in the immutable `spec.origin` (`scheduleName`, `scheduleUID`, and the `serverUID` of the GameServer named by `serverRef` when the schedule fired; a CEL rule on the Backup root forbids adding, removing or changing it after creation, including by dropping the whole spec, and the API strips it from user-created Backups; the BackupReconciler fails a Backup whose `origin.serverUID` no longer matches the live GameServer, confirmed through the API reader, instead of capturing a replacement server). `backupFromSchedule` matches a Backup only when its origin carries this schedule's UID and the live GameServer's UID; `liveServerUID` returns no UID when the server is missing or when an inline schedule's controlling GameServer is not the live one (#960).
   - Concurrency: `Forbid` skips while any labelled Backup is in flight; `Replace` deletes only in-flight Backups that `backupFromSchedule` matches, so it never cancels a predecessor's Backup.
   - Last success: `status.lastSuccessfulTime` advances only from restorable Backups (`backupRestorable`: `Succeeded`, completion time, snapshot ID, and for `volume-snapshot` the bound VolumeSnapshotContent), never from a Backup still waiting for its Restic summary (#961).
@@ -941,7 +935,7 @@ and defers new power operations until the old UID disappears.
 - **Reconcile state machine:**
   - **Terminal phases (Completed, Failed):** no further lifecycle reconciliation, but still subject to the retention pass (`reconcileRetention`) described below — Kubernetes has no built-in TTL GC for custom CRDs, so this reconciler is the only enforcement of FR-007.
   - **Expired:** retried directly through `expireCapture` (file cleanup + CR delete) — reaching this phase on a still-existing object means a previous expiry attempt's CR deletion didn't land (e.g. an apiserver hiccup).
-  - **Pending → Running:** Verify target GameServer exists and has `spec.capture.enabled = true`; enforce the concurrency lock (see "Edge cases" below); inject capture sidecar ephemeral container if not already present; record the observed Pod UID on the NetworkCapture (`gameplane.local/capture-pod-uid` annotation, used by the Running-phase health check below); call `SidecarClient.StartCapture()` with spec filter/maxDuration/maxSize; transition to Running; requeue every 5s to poll sidecar
+  - **Pending → Running:** Verify target GameServer exists and has `spec.capture.enabled = true`; enforce the concurrency lock (see "Edge cases" below); fail at once when the server has no game Pod (it is stopped); inject capture sidecar ephemeral container if not already present; record the observed Pod UID on the NetworkCapture (`gameplane.local/capture-pod-uid` annotation, used by the Running-phase health check below); call `SidecarClient.StartCapture()` with spec filter/maxDuration/maxSize; transition to Running; requeue every 5s to poll sidecar
   - **Running:** Before polling the sidecar, check retention (safety net, see below), then Pod health (see "Edge cases" below); if healthy, poll `SidecarClient.GetCaptureStatus()` every 5s; update `status.packetsWritten`, `status.bytesWritten`, `status.message`; once sidecar reports phase=Completed or phase=Failed, transition NetworkCapture phase and record `status.completionTime`
   - **Failure detection:** Pod-health checks (below) run before every sidecar poll; additionally, if GetCaptureStatus itself returns an error (sidecar unreachable), fail capture with reason `failed` and a descriptive message; if status.phase=Failed from sidecar, transition to Failed immediately
   - **User-requested stop:** see "Network capture stop flow" below.
@@ -1146,7 +1140,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 
 10. **Capture sidecar uses ephemeral containers, not init/sidecar containers.** Ephemeral containers are added live without restarting the game pod or agent. The capture container mounts the captures and agent TLS volumes and uses the pull policy for its image. The <gs>-agent Service exposes capture port 9091 through a numeric TargetPort. Disabling capture (spec.capture.enabled: false) stops new captures. Kubernetes retains the ephemeral container on the running pod.
 
-11. **Capture TTL-based expiry is implemented (Phase 6 / US4), end to end.** `NetworkCaptureReconciler` reconciles the full Pending → Running → Completed/Failed → Expired lifecycle, including retention: see "Retention / TTL-based expiry" under NetworkCaptureReconciler above for the expiry arithmetic, the requeue-at-exact-remaining-TTL behavior, the Running-phase safety net for a capture that never reaches a terminal phase, and the bounded best-effort cleanup budget that keeps a persistently unreachable sidecar from blocking the CR delete. `SidecarClient.DeleteCaptureFile` (called by the retention pass) has a real production implementation on both sides: the sidecar's UID-bound file `DELETE` route and `CaptureClient.DeleteCaptureFile`.
+11. **Capture retention is enforced by the operator.** See "Retention / TTL-based expiry" under NetworkCaptureReconciler.
 
 ## Dependencies
 
@@ -1159,6 +1153,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | k8s.io/client-go | v0.37.4 | Kubernetes client (for exec, logs, discovery). |
 | sigs.k8s.io/controller-runtime | v0.25.3 | Reconciler framework (Manager, Builder, Reconciler interface). |
 | github.com/GameplanePanel/gameplane/netguard | local | SSRF dial guard (permissive policy for module fetches from private registries), used via bundlefetch. |
+| github.com/GameplanePanel/gameplane/addon | local | Add-on presence records (spec 058). |
 | github.com/GameplanePanel/gameplane/bundlefetch | local | OCI client, cosign verify core, git/HTTP/local fetch (spec 043). |
 | github.com/GameplanePanel/gameplane/gameversion | local | Custom game version resolver (spec 050). |
 | github.com/GameplanePanel/gameplane/gp-module | local | Server access definitions and template validation (spec 039). |

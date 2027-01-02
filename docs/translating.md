@@ -36,9 +36,15 @@ i18n/locales/
     meta.json
 ```
 
-To start a language, copy the whole `i18n/locales/en/` folder to
-`i18n/locales/<tag>/`. Use a BCP 47 tag such as `fr`, `pt-BR`, or `sr-Latn`.
-The folder name must equal the `tag` in `meta.json`.
+Gameplane ships English (`en`, the reference), French (`fr`) and Swedish
+(`sv`). The Swedish pack has no translations yet, so the picker does not list
+it.
+
+To start a language, create `i18n/locales/<tag>/` with a `meta.json` and an
+`app.json` that holds `{}`. Then copy entries from `en/app.json` as you
+translate them. Do not copy entries you have not translated: English text in a
+pack counts as translated. Use a BCP 47 tag such as `fr`, `pt-BR`, or
+`sr-Latn`. The folder name must equal the `tag` in `meta.json`.
 
 ### app.json
 
@@ -137,7 +143,7 @@ The checker exits with one of these codes:
 | Exit | Meaning |
 |---|---|
 | 0 | No errors found |
-| 1 | At least one finding |
+| 1 | At least one error finding |
 | 2 | Usage error, or a required file could not be read |
 
 Findings use these codes:
@@ -166,6 +172,8 @@ The checker has more options:
 - `--stamp` records the source hash of translated entries that lack one in
   `<tag>/.review.json`, and moves any inline `sourceHash` out of `app.json`.
 - `--manifest <file>` writes the language list as JSON.
+- `--valid-out <dir>` writes only the entries the dashboard shows. The build
+  uses it.
 
 You can run the checker on your machine to see findings early. It is not a
 test suite. CI runs it on every pull request. The job summary shows your
@@ -214,7 +222,9 @@ for every language, approve strings there. A maintainer adds reviewers to that
 team. Weblate
 sends its changes as a pull request from its `weblate-gameplane-app` branch.
 That pull request passes the same checks and needs one maintainer approval
-before it merges. Weblate rewrites `app.json` and drops keys it does not know,
+before it merges. When Weblate starts a new language, it creates `app.json`
+but not `meta.json`. Add `meta.json` to the pull request, or the checks fail.
+Weblate rewrites `app.json` and drops keys it does not know,
 which is why the review hashes live in `.review.json`.
 
 ## Adding text to the dashboard (developers)

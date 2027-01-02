@@ -79,6 +79,10 @@ flowchart LR
     OP --> GV
     GPM --> GV
     GPM --> TP
+    AG --> GPM
+    OP --> GPM
+    API --> AD["addon"]
+    OP --> AD
     OP --> NG
     BF --> NG
     GPM --> I18N
@@ -88,6 +92,13 @@ flowchart LR
     E2E --> GPM
     E2E --> TS
 ```
+
+### addon
+
+`addon/go.mod` has **no `require` block** (stdlib only). It holds the add-on
+presence records of spec 058 and is imported by the API and the operator,
+including its add-on installer. Importers use a local `replace` module, with the
+same Dockerfile `COPY` requirement as netguard.
 
 ### netguard
 
@@ -210,7 +221,7 @@ The API, operator and `gp-module` import it.
 
 controller-runtime operator reconciling GameServer, GameTemplate, Backup,
 BackupSchedule, BackupExport, Restore, Module, ModuleSource, Cluster and NetworkCapture. Direct deps from
-`operator/go.mod` (excluding the local `netguard` replace, covered above):
+`operator/go.mod` (excluding the local sibling modules shown in the diagram above):
 
 | Dependency | Version | Why | Status |
 |---|---|---|---|
@@ -231,7 +242,7 @@ BackupSchedule, BackupExport, Restore, Module, ModuleSource, Cluster and Network
 | `github.com/robfig/cron/v3` | v3.0.1 | `internal/controller/backupschedule_controller.go` — parses a BackupSchedule's cron expression and computes the next run time | direct-runtime |
 | `github.com/kubernetes-csi/external-snapshotter/client/v8` | v8.7.0 | `internal/controller/backup_volumesnapshot.go`/`backup_controller.go` — the CSI `VolumeSnapshot` types backing the volume-snapshot Backup/Restore strategy | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `internal/controller/metrics.go` — custom GameServer-phase and Backup Prometheus collectors registered with controller-runtime's metrics registry | direct-runtime |
-| `github.com/go-logr/logr` | v1.4.4 | No non-test import found; only used in `internal/controller/helpers_envtest_test.go` (`logr.Discard()`). Runtime logging goes through controller-runtime's zap wrapper, which satisfies the `logr.Logger` interface without a direct import | **test-only** |
+| `github.com/go-logr/logr` | v1.4.4 | `internal/controller/addons.go`: takes the manager's `logr.Logger` and adapts it to `slog` for the reader of add-on presence records | direct-runtime |
 | `github.com/opencontainers/go-digest` | v1.0.0 | Only imported by `bundlefetch/oci/testregistry_test.go` (a fake OCI registry double for tests) | indirect (via bundlefetch) |
 | `golang.org/x/sys` | v0.51.0 | Only `operator/kubeconfig/loader_linux_test.go` | **test-only** | <!-- doc-versions: dependency -->
 | `k8s.io/utils` | v0.0.0-20260707023825-cf1189d6abe3 | `ptr` helpers across `internal/controller/` | direct-runtime | <!-- doc-versions: dependency -->
@@ -249,7 +260,7 @@ libraries, not a sign of dependency sprawl in Gameplane's own code.
 ### api
 
 chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
-(excluding the local `netguard`/`gameaction` replaces, covered above):
+(excluding the local sibling modules shown in the diagram above):
 
 | Dependency | Version | Why | Status |
 |---|---|---|---|
@@ -259,7 +270,7 @@ chi-based REST + WebSocket gateway. Direct deps from `api/go.mod`
 | `golang.org/x/oauth2` | v0.38.0 | `internal/auth/oidc.go` — `oauth2.Config` drives the OIDC authorization-code exchange | direct-runtime | <!-- doc-versions: dependency -->
 | `golang.org/x/crypto` | v0.62.0 | `internal/auth/password.go` — `argon2.IDKey` hashes/verifies local-login passwords (argon2id), plus a constant-time dummy-verify path to avoid a user-enumeration timing leak | direct-runtime | <!-- doc-versions: dependency -->
 | `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` | v0.37.4 | `internal/kube/*.go` (client wrapper, kubeconfig loading, watches, exec streaming), `internal/handlers/*.go`, `internal/notify/sinks.go`, `internal/rbac/rbac.go` — reading/writing CRDs and core objects | direct-runtime | <!-- doc-versions: dependency -->
-| `sigs.k8s.io/controller-runtime` | v0.25.3 | `cmd/main.go` — only `ctrl.GetConfig()` is used, to load the kubeconfig/in-cluster `*rest.Config` at startup; not the manager/reconciler machinery (that's the operator's job — see rule "the operator is authoritative"). `envtest.Environment` in `internal/handlers/suite_envtest_test.go` is test-only | direct-runtime (minimal) | <!-- doc-versions: dependency -->
+| `sigs.k8s.io/controller-runtime` | v0.25.3 | `cmd/management.go`, `cmd/gateway.go`: only `ctrl.GetConfig()` is used, to load the kubeconfig/in-cluster `*rest.Config` at startup; not the manager/reconciler machinery (that's the operator's job — see rule "the operator is authoritative"). `envtest.Environment` in `internal/handlers/suite_envtest_test.go` is test-only | direct-runtime (minimal) | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/yaml` | v1.6.0 | `internal/handlers/module_upload.go` — parses `module.yaml` metadata and `template.yaml` from uploaded module bundles | direct-runtime |
 | `github.com/minio/minio-go/v7` | v7.4.1 | `internal/audit/s3.go` — S3-compatible client (`minio.New`, `PutObject`) backing the S3 audit-log sink | direct-runtime |
 | `github.com/prometheus/client_golang` | v1.25.0 | `cmd/metrics.go` (`promhttp` handler at `/metrics` on the separate metrics listener); `promauto` counters in `internal/notify/notify.go`, `internal/audit/s3.go`, `internal/audit/audit.go` | direct-runtime |
@@ -414,7 +425,8 @@ patching are all stdlib jobs.
 
 Module authoring CLI (`init`, `validate`, `preview`, `package`) used by
 module authors to scaffold, offline-validate, dry-run preview, and OCI
-package a game module before publishing it. Direct deps from
+package a game module before publishing it. Its `pkg/serveraccess` package is also
+imported by the agent, operator and API. Direct deps from
 `gp-module/go.mod`:
 
 | Dependency | Version | Why |
@@ -459,7 +471,7 @@ React 19 + TypeScript strict + Vite dashboard (`web/package.json` version
 - `react` `^19.3.1`, `react-dom` `^19.3.1` — base UI framework, rendered via `createRoot` in `src/main.tsx`, used throughout every component.
 
 **Routing / data fetching**
-- `@tanstack/react-router` `^1.172.1` — file-based route tree; `createRouter`/`RouterProvider` in `src/main.tsx`, tree built in `src/router/tree.tsx`, `Link`/`useNavigate` used across `src/routes/*.tsx`.
+- `@tanstack/react-router` `^1.172.1` — code-based route tree; `createRouter`/`RouterProvider` in `src/main.tsx`, tree built in `src/router/tree.tsx`, `Link`/`useNavigate` used across `src/routes/*.tsx`.
 - `@tanstack/react-query` `^5.109.0` — server-state cache; `QueryClient`/`QueryClientProvider` in `src/main.tsx`, `useQuery`/`useMutation` used pervasively across routes and `src/lib/` — the dominant data-fetching layer.
 - `@tanstack/react-virtual` `^3.15.5` — `useVirtualizer` in `src/routes/tabs/Logs.tsx`, virtualizes the log-line list.
 - `react-intl`: dashboard translations; `@formatjs/cli`, `@formatjs/icu-messageformat-parser` and `eslint-plugin-formatjs` (dev) extract, check and lint the messages.
@@ -517,7 +529,7 @@ test cluster via `GAMEPLANE_E2E_REUSE_CLUSTER`. Direct deps from
 |---|---|---|
 | `github.com/coder/websocket` | v1.8.17 | `api_ws_e2e_test.go` — a real WebSocket client dialing the API's WS endpoints (console/logs) end-to-end, exercising the same protocol the dashboard's `web/src/lib/ws.ts` uses |
 | `k8s.io/client-go` | v0.37.4 | Used across most `*_e2e_test.go` files to build a real cluster client, apply/watch objects, and assert on cluster state after driving the API/dashboard | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.4 | 128 files reference it — `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.37.4 | `metav1`, `types`, `runtime` types used throughout the assertions and helper builders (`env.go`, `test_helpers_e2e_test.go`) | <!-- doc-versions: dependency -->
 | `k8s.io/api` | v0.37.4 | Core/apps typed objects used to construct and inspect Pods/Deployments/etc. during the e2e flows | <!-- doc-versions: dependency -->
 | `github.com/sandertv/gophertunnel` | v1.64.1 | `internal/minecraft-bedrock/app.go` — a real Minecraft Bedrock client that joins the server in the Bedrock join test |
 | `github.com/klauspost/compress` | v1.21.0 | `internal/protocol/sourceproto/bits.go` (snappy, Source engine join clients) and `internal/vintage-story/vintageproto/vintage.go` (zstd, Vintage Story join client) |

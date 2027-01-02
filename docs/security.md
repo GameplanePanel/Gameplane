@@ -1642,7 +1642,9 @@ namespace registration and migration steps.
 
 Combined installations store API-managed credentials in a dedicated namespace.
 The API can read its mounted mTLS client identity and CA certificate. Its Kubernetes
-identity has no Secret or ConfigMap permissions in the release namespace.
+identity has no Secret or ConfigMap permissions in the release namespace, except
+for the two ConfigMaps of the [add-on installer](#installing-add-ons-from-the-panel-optional)
+while it is on.
 Module upload and translation ConfigMaps live beside the API-managed credentials.
 Admission denies persistent ServiceAccount token Secrets in protected namespaces. See the
 [native credential upgrade procedure](install.md#upgrading-native-api-credentials).
@@ -1860,18 +1862,9 @@ no longer exists) refuses a new or SSO-managed user. The refusal is the same gen
 or the role. An active `manual` account retains its stored role even when the fallback is `deny`. Suspension and incomplete invitation setup take precedence over role source.
 
 An SSO sign-in with mapping on writes one audit event when it changes, keeps or refuses
-a role. The reason has the form:
-
-```
-oidc role decision: provider=<name> rule=<n|default|none> group=<group|-> role=<role|deny> source=<source> result=<result>
-```
-
-`result` is one of `applied`, `unchanged`, `kept_manual`, `admitted_manual`,
-`guard_last_manager`, `refused_suspended`, `refused_pending`, `refused_deny` or
-`refused_missing_role`. Refusals have status 403 and other results have status 200. The event is part of the audit hash chain (see
-"Audit log integrity"). A sign-in whose rule result equals the stored role writes no
-event, as before, except when it moves an `sso_pending` user to `sso`
-(`result=unchanged`).
+a role. The event is part of the audit hash chain (see
+[Audit log integrity](#audit-log-integrity)). The reason format and every result are
+listed in [Audit Log Reasons](oidc.md#audit-log-reasons).
 
 Account creation, a primary role change, and a return to SSO control require a
 successful audit commit before sign-in can issue a session. The account change
@@ -1923,7 +1916,7 @@ is recorded in `audit_events` with the matched group name and role transition:
   - The user's old role (`"new_user"` on first login, or the previous role)
   - The assigned role (any role name, or `"deny"` if rejected)
   - The user's role source and the result (applied, kept because set by hand,
-    refused, ...); the reason format is given under "Re-evaluation on Every Login"
+    refused, ...); see [Audit Log Reasons](oidc.md#audit-log-reasons)
 
 Examples of what gets logged:
 - First login, matched admin group: user created with admin role from group membership

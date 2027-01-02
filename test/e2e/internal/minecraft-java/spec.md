@@ -189,7 +189,7 @@ This line is printed even when the warm-up never succeeded. Its `failure` is the
 
 5. **Protocol version stability:** The login handshake (packet IDs 0x00–0x03 in the login state) has not changed since Minecraft 1.7. The probe targets a specific Minecraft version (1.21.4) but the wire format is stable, so updates to that version are low-risk.
 
-6. **Join depth semantics:** Returning `probe.Joined` (not just "login returned success") signals that a player can join and play. In Minecraft, a player can join once the login handshake completes with Login Success.
+6. **Join depth semantics:** Returning `joindepth.JOINED` (not just "login returned success") signals that a player can join and play. In Minecraft, a player can join once the login handshake completes with Login Success.
 
 ## Dependencies
 

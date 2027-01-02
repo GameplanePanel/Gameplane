@@ -39,7 +39,7 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
   existing destination. One archive can run at a time per file handler, with
   up to 256 selected paths, 10,000 entries and 1 GiB of input.
 
-  Uploads, downloads and archives have no router-level total-duration timeout. The
+  Uploads, downloads, archives, streams and the edit-session open, write, commit and abort calls have no router-level total-duration timeout. The
   remaining file operations retain a 30-second timeout. Authentication, body
   size limits and path checks apply to transfers as well as short operations.
 - **Logs**: Tail the game container's log file over WebSocket (text frames per line); supports streaming from start or end.
@@ -63,6 +63,7 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
 
 ```
 agent/
+├── cmd/recovery_build.go    # `recovery-build` subcommand (installed game build)
 ├── cmd/main.go              # Entry point: flag parsing, auth setup, chi router, heartbeat goroutine
 ├── cmd/metrics.go           # Separate plain-HTTP /metrics listener (--metrics-addr), off the mTLS control mux
 ├── internal/
@@ -212,6 +213,7 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 | `/files/list` | GET | List directory entries (`Entry` as in `/files/stat`); query param `path` (default `/`). New files and folders made by `/files/*` writes join the shared group (below). |
 | `/files/read` | GET | Read file inline (small files only); query param `path` |
 | `/files/download` | GET | Download file as attachment; query param `path` |
+| `/files/archive` | GET, POST | ZIP of the repeated `path` parameters: GET downloads it, POST writes it to `dest` (limits above). |
 | `/files/write` | POST | Save an editor change at query parameter `path` within 30 seconds. The raw body is capped at 64 MiB. An oversized request returns 413. A failed body read leaves the previous file intact. Use `/files/upload` for longer transfers. |
 | `/files/create` | POST | Create only; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without publishing the file. Atomically refuses any existing final entry with 409 `file already exists`, including directories, symlinks and concurrent creators. Shares rooted traversal and 0644 (0664 in the shared group)/no inherited access-ACL new-file policy. See [publication on shared storage](#publication-on-shared-storage) for filesystems without rename flags. Older agents return 404; clients must never fall back to `/files/write`. |
 | `/files/upload` | POST | Upload one or more files to a directory; query param `path`; body is `multipart/form-data` with `files[]`; returns HTTP 400 if the destination directory or a destination file name is, or is reached through, a symlink |
@@ -329,7 +331,7 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 - **Backup process identity**: The operator injects `GAMEPLANE_POD_UID` from `metadata.uid` through the DownwardAPI. Pod-bound backup routes require the existing mTLS authentication and check this UID at the final network hop, including when the Service resolves to a replacement pod. Missing UID fails closed. Deploy the updated agent image and allow pod rollout when upgrading the operator; older agents return 404 and the operator does not fall back to unbound routes. Legacy endpoints remain available to existing callers during rollout.
 - **RCON connection errors are graceful**: A lost RCON connection does not crash the agent. `console`, `players`, `quiesce`, and `lifecycle` handlers catch connection errors and return appropriate HTTP status (e.g., `502 Bad Gateway`).
 - **Source RCON sends complete frames**: Each AUTH or command frame is submitted in one socket write, with its existing byte-size limit, request ID, type, body, and two NUL terminators preserved. This avoids separate header-only writes rejected by vanilla Minecraft's RCON reader. A short write is an error and drops the connection without replaying the command. Dialing has a five-second limit; authentication has an absolute ten-second limit including continuous preamble packets. Healthy idle completion permits connection reuse; aggregate response overflow or absolute command deadline exhaustion discards partial output and drops the connection.
-- **Log streams are tail-only**: The `logs` package does not support random-access reads. It streams from the current end (live mode) or from file start (backlog mode); clients must handle partial output and reconnection.
+- **Log streams only read forward**: a WebSocket stream starts at the current end, at the start of the file or with a replay of the last `tail` lines; older lines are read page by page through `/logs/history`. Clients must handle partial output and reconnection.
 
 ## Dependencies
 

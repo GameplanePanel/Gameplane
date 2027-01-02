@@ -11,7 +11,7 @@ not a fifth `expose` mode.
 
 ## When to use a tunnel
 
-Use a tunnel [optional] if:
+Use a tunnel if:
 
 - You have no public IP (e.g., CGNAT, shared ISP).
 - Port-forwarding is unavailable (router is locked down or managed by your ISP).
@@ -262,7 +262,7 @@ advertised endpoint not ready until the conflict is resolved. Enable MagicDNS.
 
 Upgrade the operator and tunnel images together: the forwarding contract now
 carries each port's TCP/UDP protocol. See the
-[disposable tailnet integration procedure](tailscale-forwarding-integration.md)
+[disposable tailnet integration procedure](https://github.com/GameplanePanel/tunnel/blob/master/docs/tailscale-forwarding-integration.md)
 for traffic, access-policy and restart checks.
 
 > **Private only.** The server is not exposed to the public internet — only to
@@ -340,8 +340,9 @@ Implications:
 
 If you have many servers and want to minimize idle costs, consider:
 
-- Disabling idle auto-sleep (`spec.idle.enabled: false`) and stopping servers
-  manually.
+- Turning the tunnel off on servers you are not using
+  (`spec.networking.tunnel.enabled: false`). Sleeping or stopping a server does
+  not remove its tunnel pod.
 - Routing multiple servers through a single tunnel relay (if your relay supports
   it; this requires multiple `remotePorts` entries in your frp config, or a
   custom relay setup).
@@ -365,11 +366,6 @@ Service, not to traffic arriving through the tunnel:
 - **`portOverrides`**: `nodePort` applies to NodePort exposure only. A
   `servicePort` override changes the backing Service port, so the tunnel dials
   that port.
-
-> **Planned:** Gameplane will report configuration mismatches as a status
-> condition (informational) if you set conflicting options — for example, both a
-> public `expose: LoadBalancer` and a tunnel. This will not be an error, but will
-> indicate redundant configuration.
 
 ## Interaction with idle auto-sleep and wake-on-connect
 
@@ -474,8 +470,9 @@ If you want to avoid reconnects on wake, consider:
    
    If the tunnel pod cannot reach the relay:
    The tunnel image has no shell tools, so test from a debug container that
-   shares the pod's network. The `restricted` profile is needed because the
-   games namespace refuses other containers by default:
+   shares the pod's network. The `restricted` profile keeps that container
+   allowed in the games namespace also with
+   `podSecurity.enforceRestricted: true`:
    ```bash
    kubectl -n gameplane-games debug -it <tunnel-pod-name> --profile=restricted --image=busybox -- \
      nc -zv <relay-address> <relay-port>

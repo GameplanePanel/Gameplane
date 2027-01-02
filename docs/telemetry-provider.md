@@ -473,7 +473,8 @@ The dashboard shows every aggregate and `/metrics`. Reach it over a private
 network, a VPN or `kubectl port-forward`, never a public route. In
 Kubernetes, the add-on chart's NetworkPolicy admits port 8081 only from peers in
 `dashboard.ingressFrom` (plus the Prometheus
-namespace when `serviceMonitor.scrapeNamespaceSelector` is set); with no
+namespace when `serviceMonitor.enabled` is on and
+`serviceMonitor.scrapeNamespaceSelector` is set); with no
 peers, `kubectl port-forward` still works. The session cookie is `Secure`,
 so a browser needs `https` (or `localhost`) to keep a login.
 

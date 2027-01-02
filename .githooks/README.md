@@ -30,6 +30,6 @@ reconcile by hand.
 
 ### Escape hatches
 
-- `git push --no-verify` — skip all hooks for one push.
+- `git push --no-verify` — skip all hooks for one push (people only; agents may not use it, see the commit rule in `CLAUDE.md`).
 - `GAMEPLANE_SUBBUMP_SKIP=1 git push` — skip just this hook.
 - `GAMEPLANE_SUBBUMP_DRYRUN=1 git push` — report what it *would* bump, change nothing.

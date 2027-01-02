@@ -458,7 +458,10 @@ kind of loss.
    activated, running panel use the [routine Helm upgrade](install.md#upgrading).
    In both cases preserve all values files, including `values-postgres.yaml`
    and `values-api-ha.yaml` where used, in each Helm operation. The chart's
-   hook updates the CRDs before the operator.
+   hook updates the CRDs before the operator. Then upgrade each
+   [add-on](addons.md#upgrade) to the same version. From 0.7.0, read
+   [the split charts](upgrades/split-charts.md) first: optional features leave
+   the main chart.
 6. Go through the first six points of the checklist again.
 
 Use `-f` with your files, not `--reuse-values`. That option skips the defaults
@@ -482,4 +485,5 @@ Steps 2 to 6 of this page were followed on a four-node kind cluster in December
 certificates came from a local issuer instead of Let's Encrypt, and images were
 loaded by tag, not by digest. Joining a game and restoring a backup were not part
 of that run. The end-to-end tests and the
-[recovery drills](disaster-recovery.md#drills) cover those.
+[recovery drills](disaster-recovery.md#drills) cover those. Step 6 has changed
+since: monitoring is now an add-on.

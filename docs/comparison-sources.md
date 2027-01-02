@@ -5,9 +5,9 @@ README comparison table. Each product has a section below. Entries are organized
 by row (dimension a–i) and include the source URL, date checked, and what was
 verified.
 
-**Last Updated**: 2026-12-30
+**Last Updated**: 2027-01-02
 
-**Versions checked on 2026-12-22**: Pterodactyl Panel 2.0.0 (2026-12-09), Wings 1.13.6; CubeCoders AMP 2.8.0.12 and AMP 3.0.5 beta (2026-12-11); Agones 1.63.0 (2026-12-16); Gameplane v0.7.1 (2027-01-02).
+**Versions checked on 2027-01-01**: Pterodactyl Panel 2.0.0 (2026-12-09), Wings 1.13.6; CubeCoders AMP 2.8.0.12 and AMP 3.0.5 beta (2026-12-11); Agones 1.63.0 (2026-12-16); Gameplane v0.7.1 (2027-01-02).
 
 ---
 
@@ -42,7 +42,7 @@ verified.
 
 **Source ID**: G-c  
 **Cell**: Optional frp, Tailscale or playit.gg relays in a separate tunnel pod per server, plus optional DNS records (Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone). Playit mappings are user-managed. (optional; disabled by default)  
-**Evidence**: operator/api/v1alpha1/gameserver_types.go:659, 723 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml:159, 211, 1059-1060; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md § 0.6.0 <!-- doc-versions: historical -->  
+**Evidence**: operator/api/v1alpha1/gameserver_types.go:659, 723 (`GameServerTunnel`); docs/tunnels.md:32; charts/gameplane/values.yaml (`operator.tunnelResources`, `operator.tunnelImages`); charts/gameplane-dns/values.yaml; operator/api/v1alpha1/dnszone_types.go:21; docs/dns.md; CHANGELOG.md § 0.6.0 <!-- doc-versions: historical -->  
 **Checked on**: 2026-12-22  
 **What was verified**: Each tunnel provider (frp, Tailscale, playit) runs its relay client in a separate tunnel pod, configured per GameServer; the chart's tunnel settings are `operator.tunnelImages` and `operator.tunnelResources`. The optional DNS layer is an add-on chart (`gameplane-dns`) that publishes records through Cloudflare, OVH, Hetzner, RFC 2136 or a hosted zone manager. playit port mappings are managed by the user in the playit account.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/docs/tunnels.md
@@ -52,7 +52,7 @@ verified.
 
 **Source ID**: G-d  
 **Cell**: Scheduled or on-demand restic backups (S3-compatible, B2, Azure Blob, SFTP) or CSI snapshots; one-click restore with a safety backup by default; restic backups download as .tar.gz/.zip and archives can be uploaded to restore.  
-**Evidence**: operator/api/v1alpha1/backup_types.go:283; operator/api/v1alpha1/backupexport_types.go; FEATURES.md:79, 85; docs/operator-operations.md § Backup archives: download and upload; CHANGELOG.md § 0.6.0; charts/gameplane/values.yaml:996-997 <!-- doc-versions: historical -->  
+**Evidence**: operator/api/v1alpha1/backup_types.go:283; operator/api/v1alpha1/backupexport_types.go; FEATURES.md:79, 85; docs/operator-operations.md § Backup archives: download and upload; CHANGELOG.md § 0.6.0; charts/gameplane/values.yaml (`backups.preRestoreRecoveryPoint`) <!-- doc-versions: historical -->  
 **Checked on**: 2026-12-22  
 **What was verified**: Restic repositories can be S3-compatible storage, Backblaze B2, Azure Blob Storage or `sftp:`; backups run on demand or on a BackupSchedule cron. CSI volume-snapshot backups need a snapshot class (off by default), cannot be downloaded, and restore into a new server. Restores take a safety backup first by default (`backups.preRestoreRecoveryPoint.enabled`); an uploaded-archive restore with no backup repository or destination runs without one. Finished restic backups download as `.tar.gz` or `.zip`, and an archive can be uploaded to restore a server.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/operator/api/v1alpha1
@@ -72,7 +72,7 @@ verified.
 
 **Source ID**: G-f  
 **Cell**: OCI, git, HTTP, local or upload module sources; cosign verification for OCI (on by default for the official catalog). 35 official templates: 34 games plus Minecraft Proxy.  
-**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1161-1250; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles  
+**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml (`defaultModuleSource`); FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles  
 **Checked on**: 2026-12-22  
 **What was verified**: ModuleSource types are oci, git, http, local and upload. Cosign verification applies to OCI sources only and is on by default for the official catalog. The chart's default source lists 35 module names: 34 games plus Minecraft Proxy.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/modules
@@ -92,7 +92,7 @@ verified.
 
 **Source ID**: G-h  
 **Cell**: GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).  
-**Evidence**: LICENSE:1-3; README.md:365  
+**Evidence**: LICENSE:1-3; README.md § License  
 **Checked on**: 2026-12-22  
 **What was verified**: The LICENSE file is the GNU Affero General Public License, Version 3; the README states AGPL-3.0-or-later.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/blob/master/LICENSE

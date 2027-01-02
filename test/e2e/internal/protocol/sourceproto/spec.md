@@ -30,7 +30,7 @@ This package's `Connect` path exists to **elicit and log a real server's respons
 1. Perform `A2S_GETCHALLENGE` to obtain a server challenge number.
 2. Send `C2S_CONNECT` with the challenge, protocol version (18 in both constants), player name, and LAN-mode auth settings.
 3. Interpret the server's response as acceptance (0x03), rejection with a message (0x63 or 0x39 + reason string), or inconclusive (other packet types).
-4. Measure join depth: JOINED if the server accepts the connect, PARTIAL if the server rejects with a specific message (e.g., Steam ticket gate), or QUERY if only the challenge query works.
+4. Leave the join depth to the caller: `Connect` reports only acceptance or rejection, and `cs2` only logs it.
 5. Return raw response bytes on every outcome — accepted, rejected, or error — for diagnosis.
 
 ## Non-goals / boundaries

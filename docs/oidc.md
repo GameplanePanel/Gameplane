@@ -422,7 +422,7 @@ api:
 
 - `api.oidc.roleRules` is the ordered rule list for the Helm provider.
 - `api.oidc.defaultRole` accepts `""`, `deny`, or any role name. With no rules, `""` refuses new users. A role name that does not exist is refused at sign-in, not at install time.
-- The old `api.oidc.roleMappings` keys still work for one release. Setting both forms fails the chart render.
+- The old `api.oidc.roleMappings` keys still work. Setting both forms fails the chart render.
 
 ## Role Mapping at Install Time (No Bootstrap-Admin Required)
 

@@ -591,7 +591,8 @@ docker compose -f deploy/standalone/compose.yaml logs gameplane-api
 Keep the same Compose project name, data volume, and selected key. The API applies database
 migrations at startup; retain the pre-upgrade backup if you need to restore an
 older version. Upgrade remote operators, gateways, and agents to matching
-versions using their Helm values. Existing games continue running during a panel
+versions using their Helm values, and their [add-ons](addons.md#upgrade) too.
+Existing games continue running during a panel
 restart; a remote operator upgrade may roll game pods.
 
 For a panel-only Helm release, repeat the installation command with the updated

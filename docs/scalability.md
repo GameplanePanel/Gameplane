@@ -142,8 +142,8 @@ size the panel against your busiest workload.
   each.
 - Watch `workqueue_depth{name="gameserver"}` on the operator. A value that
   never returns to zero means that the operator has fallen behind. The
-  `GameplaneOperatorWorkqueueBacklog` alert in the chart covers this. See
-  [monitoring](monitoring.md).
+  `GameplaneOperatorWorkqueueBacklog` alert of the `gameplane-monitoring`
+  add-on covers this. See [monitoring](monitoring.md).
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
 

@@ -52,6 +52,7 @@ Here are a few items to keep in mind:
 - **Idle auto-sleep & wake-on-connect**: Sleeping servers require normal game boot time when waking up. Minecraft Java and Terraria support full protocol handshake parsing to hold client connections while waking; other games use packet heuristics where players reconnect once the server is ready.
 - **Relay Tunnels**: Integrated `frp`, `Tailscale`, and `playit` relays run in a separate tunnel pod per server. For `playit`, port-forward mappings are managed directly through your playit.gg account.
 - **Upgrading from 0.6.x**: a plain `helm upgrade` is refused. Follow [Upgrade to per-server access](docs/upgrades/per-server-access.md) in a maintenance window.
+- **Upgrading from 0.7.0**: seven optional features move from the main chart to [add-on charts](docs/addons.md). Read [Upgrade to the split charts](docs/upgrades/split-charts.md) if you use any of them. <!-- doc-versions: historical -->
 - **Production readiness**: CI tests the upgrade from earlier releases. There is a [disaster recovery runbook](docs/disaster-recovery.md) and a [sizing guide](docs/sizing.md); tested capacity figures for large fleets are still open (see [`docs/roadmap.md`](docs/roadmap.md)).
 
 [`docs/roadmap.md`](docs/roadmap.md) tracks all items leading to a v1 GA release.
@@ -66,9 +67,6 @@ Gameplane is compared to Pterodactyl and CubeCoders AMP (both control panels)
 and Agones (a Kubernetes operator library). While not direct competitors,
 Agones is included as a reference point for teams building on Kubernetes
 primitives.
-
-Status: **pre-v1 release** (`v0.7.1`). The operator, API, agent, and dashboard
-are feature-complete for the v1 scope and stabilized for external testing.
 
 | Dimension | Gameplane | Pterodactyl | CubeCoders AMP | Agones |
 |-----------|-----------|-------------|----------------|--------|
@@ -161,7 +159,7 @@ legacy default for custom deployments. See [storage and recovery](docs/standalon
 | `tunnel/` | Go | Submodule (`GameplanePanel/tunnel`): relay supervisor pod managing third-party tunnels (`frp`, `Tailscale`, `playit`) [optional]. |
 | `web/` | TS + React | Modern dashboard UI built with Vite, TanStack Query, xterm.js, and Monaco Editor. |
 | `modules/` | YAML | 34 pre-packaged game templates (Minecraft, Valheim, Terraria, Rust, etc.) as OCI bundles. |
-| `charts/` | Helm | Official Helm deployment chart for operator, API gateway, ingress, and helper services. |
+| `charts/` | Helm | Official Helm charts: the main chart (operator, API, dashboard, ingress) and one [add-on chart](docs/addons.md) per optional feature. |
 | `gameproto/` | Go | Shared protocol library for parsing game handshakes (Minecraft, Terraria) in `sentinel`. |
 | `gameaction/` | Go | Security guard and command renderer for custom module admin actions. |
 | `gameversion/` | Go | Shared custom game version resolver (spec 050) used by the operator, API and `gp-module`. |
@@ -226,7 +224,7 @@ Gameplane extends Kubernetes using custom resources under `gameplane.local/v1alp
 ├── mcp-server/           # Submodule: optional read-only MCP server (GameplanePanel/mcp)
 ├── sftp/                 # Submodule: optional SFTP endpoint for game server files (GameplanePanel/sftp)
 ├── dns/                  # Submodule: optional DNS hub and record managers (GameplanePanel/dns)
-├── charts/gameplane/     # Helm deployment chart
+├── charts/               # Helm charts: gameplane (main), add-ons (gameplane-*) and gameplane-lib
 ├── deploy/kind/          # Local dev environment bootstrap scripts
 ├── deploy/standalone/    # API + dashboard Docker Compose deployment
 ├── docs/                 # Technical documentation & guides
@@ -341,8 +339,9 @@ The `make dev-up` target:
 3. pushes every directory under `modules/` (35 module directories at last count, 34 games plus the Minecraft Proxy module — see
    `modules/` for the current list) to the local registry as an OCI module
    bundle,
-4. installs the Helm chart from `charts/gameplane/` with a default
-   `ModuleSource` pointing at the local registry — the operator
+4. installs the Helm chart from `charts/gameplane/` (plus the telemetry
+   receiver add-on) with a default `ModuleSource` pointing at the local
+   registry — the operator
    indexes it within seconds and the modules show up in the dashboard's
    Modules page.
 

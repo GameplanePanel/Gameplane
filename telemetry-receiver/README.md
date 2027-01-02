@@ -20,8 +20,8 @@ The receiver validates each report strictly, then folds it into **daily
 aggregates and expiring activity records**. It never stores raw reports or
 source addresses. The result is shown on a private dashboard.
 
-You can run it three ways: the Helm chart's bundled receiver for your own
-install, a provider for other installs (see
+You can run it three ways: the `gameplane-telemetry-receiver` add-on chart for
+your own install, a provider for other installs (see
 [`docs/telemetry-provider.md`](../docs/telemetry-provider.md)), or as the
 project's default receiver, which the maintainers operate.
 

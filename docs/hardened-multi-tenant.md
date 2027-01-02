@@ -196,7 +196,7 @@ worker pool per tenant, or a separate cluster registered with the panel (see
 
 Send audit events out of the cluster as they happen: `api.audit.stdout: true`
 for a log pipeline, `api.audit.webhook.url` for an HTTP receiver, or the
-bundled syslog bridge. Alert on a failing `GET /admin/audit/verify`. Enable
+syslog bridge [add-on](addons.md). Alert on a failing `GET /admin/audit/verify`. Enable
 the monitoring resources in [`monitoring.md`](monitoring.md) so that quota
 denials, Pending Pods and failed backups are seen.
 

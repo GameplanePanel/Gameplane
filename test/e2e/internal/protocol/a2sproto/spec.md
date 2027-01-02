@@ -6,7 +6,7 @@
 
 ## Purpose
 
-Shared A2S (Valve Server to Client) query protocol implementation used by games built on the Source engine (CS2, DayZ, Palworld, etc.). Provides headless clients for `A2S_INFO` and `A2S_PLAYER` queries to measure server availability and player counts without requiring a game client or in-game join. Used by the e2e test suite's probe binaries to verify that Gameplane-managed game servers are genuinely playable and reachable.
+Shared A2S (Valve Server to Client) query protocol implementation used by the probes of games that answer Steam server queries (CS2, DayZ, Palworld, etc.). Provides headless clients for `A2S_INFO` and `A2S_PLAYER` queries to measure server availability and player counts without requiring a game client or in-game join. Used by the e2e test suite's probe binaries to verify that Gameplane-managed game servers are genuinely playable and reachable.
 
 ## Responsibilities
 

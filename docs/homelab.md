@@ -138,9 +138,12 @@ machine. Many games use UDP.
 
 Two defaults that surprise people:
 
-- Game containers must run as a non-root user. A few game images only work as
-  root and are refused. An administrator can allow an exception per cluster:
-  see [server security overrides](security.md#server-security-overrides).
+- A game whose module sets a user runs as that non-root user under the
+  Restricted profile. A game whose module sets none runs as its image's default
+  user, often root inside the container. Changing a server to run as root needs
+  an administrator to allow it for the cluster: see
+  [pod security](security.md#pod-security) and
+  [server security overrides](security.md#server-security-overrides).
 - Game Pods may only download from public addresses on ports 80 and 443. A
   game that fetches files from a server on your own network needs
   `networkPolicies.gameEgress` adjusted. See [networking](networking.md).
